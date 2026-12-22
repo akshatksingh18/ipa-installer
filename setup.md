@@ -39,6 +39,15 @@ an app another tool renewed is skipped. After a failure it tries again: iPhone m
 `log.txt` in the data folder shows what happened. Windows' Do Not Disturb hides the alert banner; the
 alert then waits in the notification centre.
 
+## New versions
+
+Put a newer IPA of an app that is kept renewed in `Downloads\IPAs`; the window installs it over the
+old one, usually within a minute of the iPhone being reachable, and alerts when it is done. The build
+number must be higher than the installed one. Other files, new apps and older builds are ignored. A
+failed update is retried like a renewal and never holds renewal up. Each app has a switch in
+Settings: "Install new versions", or "Only tell me" to be alerted and use Choose IPA instead.
+`install.ps1` also puts a shortcut to the app in that folder.
+
 ## Data
 
 `%LOCALAPPDATA%\IpaInstaller` (`IPA_INSTALLER_DATA` overrides it).

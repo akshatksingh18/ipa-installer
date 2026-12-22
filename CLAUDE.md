@@ -7,7 +7,8 @@ Apple ID. It is built on Impactor's code and is meant to replace Impactor and Si
 kept their data and Apple Health access. Step 3, the window and automatic renewal, is installed and keeps
 both apps renewed; Music App passed renewals started by hand, by cable and over Wi-Fi, also
 with the iPhone asleep at the start. The first automatic one is due
-2026-12-26. The installed build has the slimmed-down engine and reinstalled Music App over Wi-Fi through the window. Keep Impactor and Sideloadly in use until the gate in `todo.md` passes.
+2026-12-26. The installed build has the slimmed-down engine and has updated Music App
+over Wi-Fi by itself from a newer IPA in `Downloads\IPAs`. Keep Impactor and Sideloadly in use until the gate in `todo.md` passes.
 
 ## Files
 
@@ -15,7 +16,7 @@ with the iPhone asleep at the start. The first automatic one is due
 - `setup.md` — read before building, running or changing CI: commands, data locations, sources.
 - `app/` — our code; `build.rs` stops Windows asking for administrator rights. In `app/src/`:
   `install.rs` is the one install flow, `plan.rs` and `renew.rs` the tested decisions, `phone.rs` the
-  iPhone, `direct.rs` finds it on Wi-Fi without Apple's device service, `apple.rs` sign-in and certificates, `store.rs` encrypted storage, `host.rs` how the flow
+  iPhone, `direct.rs` finds it on Wi-Fi without Apple's device service, `inbox.rs` finds newer IPAs in `Downloads\IPAs`, `apple.rs` sign-in and certificates, `store.rs` encrypted storage, `host.rs` how the flow
   asks a person, `main.rs` the commands. `worker.rs` renews in the background, `view.rs` is what it
   and the window exchange, `window.rs` the window, tray icon and alerts
   (`bin/ipa-installer-app.rs` starts it). `app/ui/` holds the page and the icon with its script.
@@ -30,7 +31,8 @@ with the iPhone asleep at the start. The first automatic one is due
   revoking breaks apps signed by Impactor or Sideloadly. The engine has no revoke call today.
 - Only Akshat types the Apple password and 2FA codes. Never save the password, print a token, or
   turn on the engine's debug logs with a real account: they include Apple's replies.
-- Until renewal is proven, update FlowState only after Akshat has backed it up and agreed.
+- Until renewal is proven, update FlowState only after Akshat has backed it up and agreed. Its
+  Settings switch stays on "Only tell me" until then.
 - Keep the signed ID rule `<bundle id>.<team id>`. Installing over an existing app and keeping its
   data depends on it.
 - List any change under `engine/` in `engine/README.md`, and keep the licence files.
