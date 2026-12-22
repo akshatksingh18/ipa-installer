@@ -301,7 +301,7 @@ mod tests {
         std::fs::write(dir.join("notes.txt"), "x").unwrap();
         let found = inbox.look(&dir);
         assert!(found.ipas.is_empty());
-        assert_eq!(found.unreadable, [path.clone()]);
+        assert_eq!(found.unreadable, [path.as_path()]);
 
         std::fs::write(&path, whole).unwrap();
         let found = inbox.look(&dir).ipas;
