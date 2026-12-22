@@ -115,7 +115,6 @@ mod bundle_signing;
 pub use bundle_signing::*;
 mod certificate;
 pub use certificate::*;
-pub mod cli;
 mod code_directory;
 pub use code_directory::*;
 pub mod code_requirement;
@@ -144,16 +143,11 @@ mod macho_signing;
 pub use macho_signing::*;
 mod macho_universal;
 pub use macho_universal::*;
-#[cfg(feature = "notarize")]
-pub mod notarization;
-#[cfg(feature = "notarize")]
-pub use notarization::*;
 pub mod plist_der;
 mod policy;
 pub use policy::*;
 mod reader;
 pub use reader::*;
-pub mod remote_signing;
 mod signing_settings;
 pub use signing_settings::*;
 mod signing;
@@ -165,5 +159,3 @@ mod verify;
 pub use verify::*;
 #[cfg(target_os = "windows")]
 pub mod windows;
-#[cfg(feature = "yubikey")]
-pub mod yubikey;

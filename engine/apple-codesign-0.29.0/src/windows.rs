@@ -9,7 +9,6 @@ use {
         certificate::AppleCertificate,
         cryptography::PrivateKey,
         error::AppleCodesignError,
-        remote_signing::{session_negotiation::PublicKeyPeerDecrypt, RemoteSignError},
     },
     bytes::Bytes,
     log::{error, info, warn},
@@ -421,83 +420,9 @@ impl Sign for StoreCertificate {
 
 impl KeyInfoSigner for StoreCertificate {}
 
-impl PublicKeyPeerDecrypt for StoreCertificate {
-    fn decrypt(&self, ciphertext: &[u8]) -> Result<Vec<u8>, RemoteSignError> {
-        // First, we need to check if the signer has a private key.
-        if self.hkey == NCRYPT_KEY_HANDLE::default() {
-            return Err(RemoteSignError::Crypto(
-                "certificate does not have a private key".into(),
-            ));
-        }
-
-        if let Some(cn) = self.captured.subject_common_name() {
-            warn!(
-                "attempting to decrypt using Windows store certificate: {} ({})",
-                cn, self.cert_thumbprint
-            );
-        } else {
-            warn!(
-                "attempting to decrypt using Windows store certificate: {}",
-                self.cert_thumbprint
-            );
-        }
-
-        // We set the OAEP padding info.
-        let padding_info: *mut BCRYPT_OAEP_PADDING_INFO = &mut BCRYPT_OAEP_PADDING_INFO {
-            pszAlgId: BCRYPT_SHA256_ALGORITHM as *mut u16,
-            cbLabel: 0,
-            pbLabel: ptr::null_mut(),
-        };
-
-        // We decrypt using NCryptDecrypt.
-        let mut plaintext: Vec<u8> = Vec::new();
-        let mut plaintext_len: u32 = 0;
-        let result = unsafe {
-            NCryptDecrypt(
-                self.hkey,
-                ciphertext.as_ptr(),
-                ciphertext.len() as u32,
-                padding_info as *mut core::ffi::c_void,
-                ptr::null_mut(),
-                0,
-                &mut plaintext_len,
-                BCRYPT_PAD_OAEP,
-            )
-        };
-        if result != 0 {
-            return Err(RemoteSignError::Crypto(format!("error when attempting to decrypt ciphertext with certificate {} (NCryptDecrypt 1): 0x{:08X}", self.cert_thumbprint, result)));
-        }
-        plaintext.resize(plaintext_len as usize, 0);
-        let result = unsafe {
-            NCryptDecrypt(
-                self.hkey,
-                ciphertext.as_ptr(),
-                ciphertext.len() as u32,
-                padding_info as *mut core::ffi::c_void,
-                plaintext.as_mut_ptr(),
-                plaintext.len() as u32,
-                &mut plaintext_len,
-                BCRYPT_PAD_OAEP,
-            )
-        };
-        if result != 0 {
-            return Err(RemoteSignError::Crypto(format!("error when attempting to decrypt ciphertext with certificate {} (NCryptDecrypt 2): 0x{:08X}", self.cert_thumbprint, result)));
-        }
-        plaintext.resize(plaintext_len as usize, 0);
-
-        return Ok(plaintext);
-    }
-}
-
 impl PrivateKey for StoreCertificate {
     fn as_key_info_signer(&self) -> &dyn KeyInfoSigner {
         self
-    }
-
-    fn to_public_key_peer_decrypt(
-        &self,
-    ) -> Result<Box<dyn PublicKeyPeerDecrypt>, AppleCodesignError> {
-        Ok(Box::new(self.clone()))
     }
 
     fn finish(&self) -> Result<(), AppleCodesignError> {

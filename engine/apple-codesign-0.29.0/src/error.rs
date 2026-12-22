@@ -3,7 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 use {
-    crate::{macho_universal::UniversalMachOError, remote_signing::RemoteSignError},
+    crate::macho_universal::UniversalMachOError,
     cryptographic_message_syntax::CmsError,
     std::path::PathBuf,
     thiserror::Error,
@@ -24,9 +24,6 @@ pub enum AppleCodesignError {
 
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
-
-    #[error("CLI error: {0}")]
-    CliDialoguer(#[from] dialoguer::Error),
 
     #[error("binary parsing error: {0}")]
     Goblin(#[from] goblin::error::Error),
@@ -268,9 +265,6 @@ pub enum AppleCodesignError {
     #[error("walkdir error: {0}")]
     WalkDir(#[from] walkdir::Error),
 
-    #[error("zip error: {0}")]
-    ZipError(#[from] zip::result::ZipError),
-
     #[error("error writing app metadata XML: {0}")]
     AppMetadataXml(xml::writer::Error),
 
@@ -355,33 +349,11 @@ pub enum AppleCodesignError {
     #[error("failed to authenticate with smartcard device")]
     SmartcardFailedAuthentication,
 
-    #[cfg(feature = "yubikey")]
-    #[error("YubiKey error: {0}")]
-    YubiKey(#[from] yubikey::Error),
-
     #[error("poisoned lock")]
     PoisonedLock,
 
     #[error("internal API / logic error: {0}")]
     LogicError(String),
-
-    #[error("zip structs error: {0}")]
-    ZipStructs(#[from] zip_structs::zip_error::ZipReadError),
-
-    #[error("remote signing error: {0}")]
-    RemoteSign(#[from] RemoteSignError),
-
-    #[cfg(feature = "notarize")]
-    #[error("bytestream creation error: {0}")]
-    AwsByteStream(#[from] aws_smithy_types::byte_stream::error::Error),
-
-    #[cfg(feature = "notarize")]
-    #[error("s3 upload error: {0}")]
-    AwsS3PutObject(
-        aws_smithy_types::error::display::DisplayErrorContext<
-            aws_sdk_s3::error::SdkError<aws_sdk_s3::operation::put_object::PutObjectError>,
-        >,
-    ),
 
     #[error("bad time value")]
     BadTime,
@@ -391,9 +363,6 @@ pub enum AppleCodesignError {
 
     #[error("plist: {0}")]
     Plist(#[from] plist::Error),
-
-    #[error("config error: {0:?}")]
-    Figment(#[from] figment::Error),
 
     #[error("environment constraints: {0}")]
     EnvironmentConstraint(String),

@@ -9,7 +9,6 @@ use {
         certificate::{AppleCertificate, OID_USER_ID},
         cryptography::PrivateKey,
         error::AppleCodesignError,
-        remote_signing::{session_negotiation::PublicKeyPeerDecrypt, RemoteSignError},
     },
     bcder::Oid,
     bytes::Bytes,
@@ -163,27 +162,9 @@ impl Sign for KeychainCertificate {
 
 impl KeyInfoSigner for KeychainCertificate {}
 
-impl PublicKeyPeerDecrypt for KeychainCertificate {
-    fn decrypt(&self, _ciphertext: &[u8]) -> Result<Vec<u8>, RemoteSignError> {
-        // It doesn't look like the Rust bindings expose the APIs we need to
-        // implement decryption. Sadness. Will probably need to contribute
-        // those upstream...
-        error!("missing feature along with workarounds tracked in https://github.com/indygreg/apple-platform-rs/issues/7");
-        Err(RemoteSignError::Crypto(
-            "decryption not yet implemented for keychain stored keys".into(),
-        ))
-    }
-}
-
 impl PrivateKey for KeychainCertificate {
     fn as_key_info_signer(&self) -> &dyn KeyInfoSigner {
         self
-    }
-
-    fn to_public_key_peer_decrypt(
-        &self,
-    ) -> Result<Box<dyn PublicKeyPeerDecrypt>, AppleCodesignError> {
-        Ok(Box::new(self.clone()))
     }
 
     fn finish(&self) -> Result<(), AppleCodesignError> {

@@ -4,10 +4,9 @@ use apple_codesign::{
     SigningSettings,
     cryptography::{InMemoryPrivateKey, PrivateKey},
 };
-use rand::rngs::OsRng;
 use rcgen::{DnType, KeyPair, PKCS_RSA_SHA256};
 use rsa::{
-    RsaPrivateKey,
+    PrivateKey as RsaPrivateKey,
     pkcs1::EncodeRsaPublicKey,
     pkcs8::{DecodePrivateKey, EncodePrivateKey},
 };
@@ -71,7 +70,7 @@ impl CertificateIdentity {
     /// Makes a private key (PKCS#8 PEM). Save it before `request_new`, so a failure after Apple
     /// issues the certificate cannot lose it.
     pub fn new_key() -> Result<String, Error> {
-        let priv_key = RsaPrivateKey::new(&mut OsRng, 2048)?;
+        let priv_key = RsaPrivateKey::new(&mut getrandom::SysRng, 2048)?;
         Ok(priv_key.to_pkcs8_pem(Default::default())?.to_string())
     }
 

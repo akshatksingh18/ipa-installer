@@ -304,3 +304,22 @@ pub fn seconds(date: &plist::Date) -> i64 {
         Err(_) => 0,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A key made by one library must load in the one that signs apps.
+    #[tokio::test]
+    async fn a_new_key_can_sign() {
+        let key = CertificateIdentity::new_key().unwrap();
+        assert!(key.starts_with("-----BEGIN PRIVATE KEY-----"));
+
+        let file =
+            std::env::temp_dir().join(format!("ipa-installer-key-{}.pem", std::process::id()));
+        std::fs::write(&file, &key).unwrap();
+        let loaded = CertificateIdentity::new_with_paths(Some(vec![file.clone()])).await;
+        std::fs::remove_file(&file).unwrap();
+        assert!(loaded.unwrap().key.is_some());
+    }
+}

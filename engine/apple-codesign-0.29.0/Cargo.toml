@@ -39,10 +39,6 @@ path = "src/lib.rs"
 [dependencies.anyhow]
 version = "1.0.93"
 
-[dependencies.app-store-connect]
-version = "0.7.0"
-optional = true
-
 [dependencies.apple-bundles]
 version = "0.21.0"
 
@@ -51,22 +47,6 @@ version = "0.20.0"
 
 [dependencies.apple-xar]
 version = "0.20.0"
-
-[dependencies.aws-config]
-version = "1.5.10"
-optional = true
-
-[dependencies.aws-sdk-s3]
-version = "1.63.0"
-optional = true
-
-[dependencies.aws-smithy-http]
-version = "0.60.11"
-optional = true
-
-[dependencies.aws-smithy-types]
-version = "1.2.9"
-optional = true
 
 [dependencies.base64]
 version = "0.22.1"
@@ -94,33 +74,14 @@ version = "0.27.0"
 version = "0.7.9"
 features = ["alloc"]
 
-[dependencies.dialoguer]
-version = "0.11.0"
-
-[dependencies.difference]
-version = "2.0.0"
-
 [dependencies.digest]
 version = "0.10.7"
-
-[dependencies.dirs]
-version = "5.0.1"
 
 [dependencies.elliptic-curve]
 version = "0.13.8"
 features = [
     "arithmetic",
     "pkcs8",
-]
-
-[dependencies.env_logger]
-version = "0.11.5"
-
-[dependencies.figment]
-version = "0.10.19"
-features = [
-    "env",
-    "toml",
 ]
 
 [dependencies.filetime]
@@ -137,16 +98,6 @@ version = "0.4.3"
 
 [dependencies.log]
 version = "0.4.22"
-
-[dependencies.md-5]
-version = "0.10.6"
-
-[dependencies.minicbor]
-version = "0.25.1"
-features = [
-    "derive",
-    "std",
-]
 
 [dependencies.num-traits]
 version = "0.2.19"
@@ -219,9 +170,6 @@ default-features = false
 [dependencies.ring]
 version = "0.17.8"
 
-[dependencies.rsa]
-version = "0.9.7"
-
 [dependencies.scroll]
 version = "0.12.0"
 
@@ -238,9 +186,6 @@ version = "1.0.133"
 [dependencies.serde_yaml]
 version = "0.9.34"
 
-[dependencies.sha2]
-version = "0.10.8"
-
 [dependencies.signature]
 version = "2.2.0"
 features = ["std"]
@@ -248,15 +193,9 @@ features = ["std"]
 [dependencies.simple-file-manifest]
 version = "0.11.0"
 
-[dependencies.spake2]
-version = "0.4.0"
-
 [dependencies.spki]
 version = "0.7.3"
 features = ["pem"]
-
-[dependencies.subtle]
-version = "2.6.1"
 
 [dependencies.tempfile]
 version = "3.14.0"
@@ -264,23 +203,8 @@ version = "3.14.0"
 [dependencies.thiserror]
 version = "2.0.3"
 
-[dependencies.tokio]
-version = "1.41.1"
-features = ["rt"]
-
-[dependencies.tungstenite]
-version = "0.24.0"
-features = ["rustls-tls-native-roots"]
-
-[dependencies.uuid]
-version = "1.11.0"
-features = ["v4"]
-
 [dependencies.walkdir]
 version = "2.5.0"
-
-[dependencies.x509]
-version = "0.2.0"
 
 [dependencies.x509-certificate]
 version = "0.24.0"
@@ -291,52 +215,9 @@ version = "0.8.23"
 [dependencies.yasna]
 version = "0.5.2"
 
-[dependencies.yubikey]
-version = "0.8.0"
-features = ["untested"]
-optional = true
-
 [dependencies.zeroize]
 version = "1.8.1"
 features = ["zeroize_derive"]
-
-[dependencies.zip]
-version = "2.2.1"
-features = ["deflate"]
-default-features = false
-
-[dependencies.zip_structs]
-version = "0.2.1"
-
-[dev-dependencies.flate2]
-version = "1.0.35"
-
-[dev-dependencies.indoc]
-version = "2.0.5"
-
-[dev-dependencies.simple-file-manifest]
-version = "0.11.0"
-
-[dev-dependencies.tar]
-version = "0.4.43"
-
-[dev-dependencies.trycmd-indygreg-fork]
-version = "0.14.20"
-
-[dev-dependencies.zip]
-version = "2.2.1"
-default-features = false
-
-[features]
-default = ["notarize"]
-notarize = [
-    "app-store-connect",
-    "aws-config",
-    "aws-sdk-s3",
-    "aws-smithy-http",
-    "aws-smithy-types",
-]
-smartcard = ["yubikey"]
 
 [target.'cfg(target_os = "macos")'.dependencies.security-framework]
 version = "2.11.1"
