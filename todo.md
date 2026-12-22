@@ -1,9 +1,6 @@
 # Plan
 
-1. **Prove the engine** — sign in and install one IPA from the console app.
-   - Gate: Akshat signs in and installs over an existing app, and it opens with its data.
-   - The phone's three free slots are full (FlowState, Music App, WHOOP), so update an installed
-     app. Start with Music App; FlowState waits for step 2.
+1. **Prove the engine** — done: Music App updated over Wi-Fi and kept its data.
 2. **HealthKit** — install FlowState over the copy Impactor signed.
    - Gate: Apple Health access and all data survive. Back up FlowState first.
 3. **Renewal** — renew in the background before the seven days end, with a clear alert on failure,

@@ -3,9 +3,9 @@
 Akshat's own Windows ARM64 app for installing personal IPAs, including HealthKit apps, with a free
 Apple ID. It is built on Impactor's code and is meant to replace Impactor and Sideloadly.
 
-**Status:** Step 1 works: the saved sign-in updated Music App over Wi-Fi with no prompts. Akshat still
-has to confirm that it opens with its data. FlowState (step 2) and renewal (step 3) are not started.
-Keep Impactor and Sideloadly in use.
+**Status:** Step 1 is done: Music App was updated over Wi-Fi with no prompts and kept its data. Step 2
+(FlowState) waits for Akshat's backup and go-ahead; renewal (step 3) is not started. Keep Impactor
+and Sideloadly in use.
 
 ## Files
 
