@@ -3,8 +3,9 @@
 Akshat's own Windows ARM64 app for installing personal IPAs, including HealthKit apps, with a free
 Apple ID. It is built on Impactor's code and is meant to replace Impactor and Sideloadly.
 
-**Status:** Step 1 (console app that signs in and installs one IPA) is built and passes every check
-that needs no account; a real sign-in and install by Akshat is next. Keep Impactor and Sideloadly in use.
+**Status:** Step 1 (console app that signs in and updates one IPA) is built and passes every check
+that needs no account. Next: Akshat runs `sign-in` once, then `update` is tried on Music App over
+Wi-Fi. A real sign-in and install have not succeeded yet. Keep Impactor and Sideloadly in use.
 
 ## Files
 
@@ -21,6 +22,7 @@ that needs no account; a real sign-in and install by Akshat is next. Keep Impact
   revoking breaks apps signed by Impactor or Sideloadly. The engine has no revoke call today.
 - Only Akshat types the Apple password and 2FA codes. Never save the password, print a token, or
   turn on the engine's debug logs with a real account: they include Apple's replies.
+- Do not install or update FlowState until Akshat has backed it up and said to go ahead.
 - Keep the signed ID rule `<bundle id>.<team id>`. Installing over an existing app and keeping its
   data depends on it.
 - List any change under `engine/` in `engine/README.md`, and keep the licence files.
