@@ -22,6 +22,13 @@ const IDENTITY_SERVERS: &[&str] = &[
 const CERTIFICATE_NAME: &str = "IPA Installer";
 const TOO_MANY_CERTIFICATES: i64 = 7460;
 
+const NO_ACCOUNT_REQUEST: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>Header</key><dict><key>Version</key><string>1.0.1</string></dict>
+<key>Request</key><dict><key>o</key><string>init</string></dict>
+</dict></plist>"#;
+
 pub async fn sign_in(store: &Store) -> Result<(DeveloperSession, SavedAccount)> {
     let saved = store.account().unwrap_or_else(|error| {
         println!("  The saved sign-in could not be read ({error:#}), so sign in again.");
@@ -218,16 +225,22 @@ pub async fn check_sign_in(store: &Store) -> Result<()> {
         .await
         .context("Could not get a Mac identity")?;
     println!("  Mac identity works.");
-    // No account is sent. Apple answers 503 to a Mac it refuses, and 401 to one it would let try.
+    // Sent like a real sign-in but naming no account. Apple answers 503 to a Mac it refuses.
     let reply = plume_core::client()?
         .post("https://gsa.apple.com/grandslam/GsService2")
-        .header("X-Mme-Client-Info", mac.get_header("x-mme-client-info")?)
-        .body("check")
+        .header("X-MMe-Client-Info", mac.get_header("x-mme-client-info")?)
+        .header("Content-Type", "text/x-xml-plist")
+        .header("Accept", "*/*")
+        .header("User-Agent", "akd/1.0 CFNetwork/978.0.7 Darwin/18.7.0")
+        .body(NO_ACCOUNT_REQUEST)
         .send()
         .await
         .context("Could not reach Apple's sign-in")?;
-    if reply.status().as_u16() == 503 {
-        bail!("Apple is refusing the Mac identity this app uses (503)");
+    if !reply.status().is_success() {
+        bail!(
+            "Apple is refusing the Mac identity this app uses ({})",
+            reply.status().as_u16()
+        );
     }
     println!("  Apple accepts this Mac identity.");
     Ok(())
