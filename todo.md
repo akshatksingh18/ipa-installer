@@ -9,9 +9,7 @@
    - Gate: FlowState and Music App each complete a real renewal by themselves (`log.txt` in the data
      folder shows it). Impactor may refresh them first, which hides the proof but does no harm. Only then retire Impactor and
      Sideloadly.
-   - Before 2026-12-26, prove the slimmed-down engine: reinstall Music App with Choose IPA. The picker,
-     the tray icon's click and the "No iPhone found" message work; still untried are drag and drop
-     and the tray icon's right-click menu.
+   - Still untried by hand: dropping an IPA on the window and the tray icon's right-click menu.
 
 ## Later
 
