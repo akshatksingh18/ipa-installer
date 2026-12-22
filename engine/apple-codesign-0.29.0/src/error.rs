@@ -49,9 +49,6 @@ pub enum AppleCodesignError {
     #[error("JSON serialization error: {0}")]
     SerdeJson(#[from] serde_json::Error),
 
-    #[error("YAML serialization error: {0}")]
-    SerdeYaml(#[from] serde_yaml::Error),
-
     #[error("glob error: {0}")]
     GlobPattern(#[from] glob::PatternError),
 

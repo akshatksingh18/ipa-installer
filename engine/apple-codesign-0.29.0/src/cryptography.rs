@@ -5,21 +5,12 @@
 //! Common cryptography primitives.
 
 use {
-    crate::{
-        AppleCodesignError,
-    },
+    crate::AppleCodesignError,
     apple_xar::table_of_contents::ChecksumType as XarChecksumType,
     bytes::Bytes,
     clap::ValueEnum,
     der::{asn1, Decode, Document, Encode, SecretDocument},
-    elliptic_curve::{
-        sec1::{FromEncodedPoint, ModulusSize, ToEncodedPoint},
-        AffinePoint, Curve, CurveArithmetic, FieldBytesSize, SecretKey as ECSecretKey,
-    },
-    oid_registry::{
-        OID_EC_P256, OID_KEY_TYPE_EC_PUBLIC_KEY, OID_PKCS1_RSAENCRYPTION, OID_SIG_ED25519,
-    },
-    p256::NistP256,
+    oid_registry::{OID_PKCS1_RSAENCRYPTION, OID_SIG_ED25519},
     pkcs1::RsaPrivateKey,
     pkcs8::{EncodePrivateKey, ObjectIdentifier, PrivateKeyInfo},
     ring::signature::{Ed25519KeyPair, KeyPair},
@@ -32,7 +23,7 @@ use {
         path::Path,
     },
     x509_certificate::{
-        CapturedX509Certificate, DigestAlgorithm, EcdsaCurve, InMemorySigningKeyPair, KeyAlgorithm,
+        CapturedX509Certificate, DigestAlgorithm, InMemorySigningKeyPair, KeyAlgorithm,
         KeyInfoSigner, Sign, Signature, SignatureAlgorithm, X509CertificateError,
     },
     zeroize::Zeroizing,
@@ -100,78 +91,6 @@ impl EncodePrivateKey for InMemoryRsaKey {
 }
 
 #[derive(Clone, Debug)]
-pub struct InMemoryEcdsaKey<C>
-where
-    C: Curve + CurveArithmetic,
-    AffinePoint<C>: FromEncodedPoint<C> + ToEncodedPoint<C>,
-    FieldBytesSize<C>: ModulusSize,
-{
-    curve: ObjectIdentifier,
-    secret_key: ECSecretKey<C>,
-}
-
-impl<C> InMemoryEcdsaKey<C>
-where
-    C: Curve + CurveArithmetic,
-    AffinePoint<C>: FromEncodedPoint<C> + ToEncodedPoint<C>,
-    FieldBytesSize<C>: ModulusSize,
-{
-    pub fn curve(&self) -> Result<EcdsaCurve, AppleCodesignError> {
-        match self.curve.as_bytes() {
-            x if x == OID_EC_P256.as_bytes() => Ok(EcdsaCurve::Secp256r1),
-            _ => Err(AppleCodesignError::CertificateGeneric(format!(
-                "unknown ECDSA curve: {}",
-                self.curve
-            ))),
-        }
-    }
-}
-
-impl<C> TryFrom<InMemoryEcdsaKey<C>> for InMemorySigningKeyPair
-where
-    C: Curve + CurveArithmetic,
-    AffinePoint<C>: FromEncodedPoint<C> + ToEncodedPoint<C>,
-    FieldBytesSize<C>: ModulusSize,
-{
-    type Error = AppleCodesignError;
-
-    fn try_from(key: InMemoryEcdsaKey<C>) -> Result<Self, Self::Error> {
-        Ok(Self::from_pkcs8_der(
-            key.to_pkcs8_der()
-                .map_err(|e| {
-                    AppleCodesignError::CertificateGeneric(format!(
-                        "error converting ECDSA key to DER: {}",
-                        e
-                    ))
-                })?
-                .as_bytes(),
-        )?)
-    }
-}
-
-impl<C> EncodePrivateKey for InMemoryEcdsaKey<C>
-where
-    C: Curve + CurveArithmetic,
-    AffinePoint<C>: FromEncodedPoint<C> + ToEncodedPoint<C>,
-    FieldBytesSize<C>: ModulusSize,
-{
-    fn to_pkcs8_der(&self) -> pkcs8::Result<SecretDocument> {
-        let private_key = self.secret_key.to_sec1_der()?;
-
-        PrivateKeyInfo {
-            algorithm: AlgorithmIdentifier {
-                oid: ObjectIdentifier::from_bytes(OID_KEY_TYPE_EC_PUBLIC_KEY.as_bytes())
-                    .expect("OID construction should work"),
-                parameters: Some(asn1::AnyRef::from(&self.curve)),
-            },
-            private_key: private_key.as_ref(),
-            public_key: None,
-        }
-        .try_into()
-    }
-}
-
-#[derive(Clone, Debug)]
 pub struct InMemoryEd25519Key {
     private_key: Zeroizing<Vec<u8>>,
 }
@@ -221,8 +140,6 @@ impl EncodePrivateKey for InMemoryEd25519Key {
 /// Holds a private key in memory.
 #[derive(Clone, Debug)]
 pub enum InMemoryPrivateKey {
-    /// ECDSA private key using Nist P256 curve.
-    EcdsaP256(InMemoryEcdsaKey<NistP256>),
     /// ED25519 private key.
     Ed25519(InMemoryEd25519Key),
     /// RSA private key.
@@ -236,21 +153,6 @@ impl<'a> TryFrom<PrivateKeyInfo<'a>> for InMemoryPrivateKey {
         match value.algorithm.oid {
             x if x.as_bytes() == OID_PKCS1_RSAENCRYPTION.as_bytes() => {
                 Ok(Self::Rsa(InMemoryRsaKey::from_der(value.private_key)?))
-            }
-            x if x.as_bytes() == OID_KEY_TYPE_EC_PUBLIC_KEY.as_bytes() => {
-                let curve_oid = value.algorithm.parameters_oid()?;
-
-                match curve_oid.as_bytes() {
-                    x if x == OID_EC_P256.as_bytes() => {
-                        let secret_key = ECSecretKey::<NistP256>::try_from(value)?;
-
-                        Ok(Self::EcdsaP256(InMemoryEcdsaKey {
-                            curve: curve_oid,
-                            secret_key,
-                        }))
-                    }
-                    _ => Err(pkcs8::Error::ParametersMalformed),
-                }
             }
             x if x.as_bytes() == OID_SIG_ED25519.as_bytes() => {
                 // The private key seed should start at byte offset 2.
@@ -269,7 +171,6 @@ impl TryFrom<InMemoryPrivateKey> for InMemorySigningKeyPair {
     fn try_from(key: InMemoryPrivateKey) -> Result<Self, Self::Error> {
         match key {
             InMemoryPrivateKey::Rsa(key) => key.try_into(),
-            InMemoryPrivateKey::EcdsaP256(key) => key.try_into(),
             InMemoryPrivateKey::Ed25519(key) => key.try_into(),
         }
     }
@@ -278,7 +179,6 @@ impl TryFrom<InMemoryPrivateKey> for InMemorySigningKeyPair {
 impl EncodePrivateKey for InMemoryPrivateKey {
     fn to_pkcs8_der(&self) -> pkcs8::Result<SecretDocument> {
         match self {
-            Self::EcdsaP256(key) => key.to_pkcs8_der(),
             Self::Ed25519(key) => key.to_pkcs8_der(),
             Self::Rsa(key) => key.to_pkcs8_der(),
         }
@@ -303,7 +203,6 @@ impl Sign for InMemoryPrivateKey {
 
     fn key_algorithm(&self) -> Option<KeyAlgorithm> {
         Some(match self {
-            Self::EcdsaP256(_) => KeyAlgorithm::Ecdsa(EcdsaCurve::Secp256r1),
             Self::Ed25519(_) => KeyAlgorithm::Ed25519,
             Self::Rsa(_) => KeyAlgorithm::Rsa,
         })
@@ -311,12 +210,6 @@ impl Sign for InMemoryPrivateKey {
 
     fn public_key_data(&self) -> Bytes {
         match self {
-            Self::EcdsaP256(key) => Bytes::copy_from_slice(
-                key.secret_key
-                    .public_key()
-                    .to_encoded_point(false)
-                    .as_bytes(),
-            ),
             Self::Ed25519(key) => {
                 if let Ok(key) = Ed25519KeyPair::from_seed_unchecked(key.private_key.as_ref()) {
                     Bytes::copy_from_slice(key.public_key().as_ref())
@@ -339,7 +232,6 @@ impl Sign for InMemoryPrivateKey {
 
     fn signature_algorithm(&self) -> Result<SignatureAlgorithm, X509CertificateError> {
         Ok(match self {
-            Self::EcdsaP256(_) => SignatureAlgorithm::EcdsaSha256,
             Self::Ed25519(_) => SignatureAlgorithm::Ed25519,
             Self::Rsa(_) => SignatureAlgorithm::RsaSha256,
         })
@@ -347,7 +239,6 @@ impl Sign for InMemoryPrivateKey {
 
     fn private_key_data(&self) -> Option<Zeroizing<Vec<u8>>> {
         match self {
-            Self::EcdsaP256(key) => Some(Zeroizing::new(key.secret_key.to_bytes().to_vec())),
             Self::Ed25519(key) => Some(Zeroizing::new((*key.private_key).clone())),
             Self::Rsa(key) => Some(Zeroizing::new(key.private_key.as_bytes().to_vec())),
         }
@@ -741,13 +632,12 @@ pub fn parse_pfx_data(
 mod test {
     use {
         super::*,
-        ring::signature::{EcdsaKeyPair, KeyPair, RsaKeyPair},
+        ring::signature::{KeyPair, RsaKeyPair},
         x509_certificate::Sign,
     };
 
     const RSA_2048_PKCS8_DER: &[u8] = include_bytes!("testdata/rsa-2048.pk8");
     const ED25519_PKCS8_DER: &[u8] = include_bytes!("testdata/ed25519.pk8");
-    const SECP256_PKCS8_DER: &[u8] = include_bytes!("testdata/secp256r1.pk8");
 
     #[test]
     fn parse_keychain_p12_export() {
@@ -776,10 +666,6 @@ mod test {
 
         InMemoryPrivateKey::from_pkcs8_der(RSA_2048_PKCS8_DER)?;
 
-        let random_key = rsa::RsaPrivateKey::new(&mut rand::thread_rng(), 2048).unwrap();
-        let random_key_pkcs8 = random_key.to_pkcs8_der().unwrap();
-        InMemorySigningKeyPair::from_pkcs8_der(random_key_pkcs8.as_bytes())?;
-
         Ok(())
     }
 
@@ -806,32 +692,6 @@ mod test {
         assert_eq!(our_public_key.as_ref(), ring_public_key_data);
 
         InMemoryPrivateKey::from_pkcs8_der(ED25519_PKCS8_DER)?;
-
-        Ok(())
-    }
-
-    #[test]
-    fn ecdsa_key_operations_secp256() -> Result<(), AppleCodesignError> {
-        let ring_key = EcdsaKeyPair::from_pkcs8(
-            &ring::signature::ECDSA_P256_SHA256_ASN1_SIGNING,
-            SECP256_PKCS8_DER,
-            &ring::rand::SystemRandom::new(),
-        )
-        .unwrap();
-        let ring_public_key_data = ring_key.public_key().as_ref();
-
-        let pki = PrivateKeyInfo::from_der(SECP256_PKCS8_DER).unwrap();
-        let key = InMemoryPrivateKey::try_from(pki).unwrap();
-
-        assert_eq!(key.to_pkcs8_der().unwrap().as_bytes(), SECP256_PKCS8_DER);
-
-        InMemorySigningKeyPair::from_pkcs8_der(SECP256_PKCS8_DER)?;
-        let our_key = InMemorySigningKeyPair::try_from(key)?;
-        let our_public_key = our_key.public_key_data();
-
-        assert_eq!(our_public_key.as_ref(), ring_public_key_data);
-
-        InMemoryPrivateKey::from_pkcs8_der(SECP256_PKCS8_DER)?;
 
         Ok(())
     }

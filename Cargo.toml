@@ -33,6 +33,7 @@ idevice = { git = "https://github.com/jkcoxson/idevice", rev = "5171e34e3a236842
     "house_arrest",
     "installation_proxy",
     "misagent",
+    "rsd",
     "tcp",
     "usbmuxd",
 ] }
