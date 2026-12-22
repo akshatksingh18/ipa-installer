@@ -45,7 +45,7 @@ rustls = { version = "0.23", default-features = false, features = [
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 # Compression
 flate2 = "1.1"
-zip = "8.6"
+zip = "9.0.5"
 # Cryptography
 hex = "0.4"
 rand = "0.8"

@@ -22,6 +22,8 @@ Copied from [Impactor](https://github.com/claration/Impactor) v2.7.3, commit
 - `plume_utils`: dropped the unused `plume_store` dependency.
 - `apple-codesign-0.29.0`: removed docs, tests, test certificates and the command-line program, so
   its own unit tests no longer build.
+- `zip` raised from 8.6 to 9 for security fixes in unpacking. `apple-codesign` still pulls `zip` 2,
+  used only for notarizing, which this app never does.
 - Paths in each `Cargo.toml` follow this folder layout.
 
 Not copied: Impactor's window, command-line app, account store and `plume_gestalt`.
