@@ -20,5 +20,4 @@
 
 - Can the Mac identity be generated on this PC instead of by a public server? Unproven on Windows
   ARM64.
-- Music App is signed by Sideloadly. Does its ID on the phone match ours? If not, the app warns and
-  would add a second copy.
+- How long does Apple keep a saved sign-in valid? Renewal depends on it.
