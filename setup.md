@@ -2,7 +2,8 @@
 
 ## Run
 
-`ipa-installer.exe` is built by GitHub Actions (artifact `ipa-installer-windows-arm64`). It needs
+`ipa-installer.exe` is built by GitHub Actions (artifact `ipa-installer-windows-arm64`);
+the newest download is kept in the git-ignored `dist/`. It needs
 the Apple Devices app and the iPhone on a cable the first time.
 
 | Command | Does |

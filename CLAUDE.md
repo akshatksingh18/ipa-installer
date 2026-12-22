@@ -3,8 +3,8 @@
 Akshat's own Windows ARM64 app for installing personal IPAs, including HealthKit apps, with a free
 Apple ID. It is built on Impactor's code and is meant to replace Impactor and Sideloadly.
 
-**Status:** Step 1 (console app that signs in and installs one IPA) is built; a real sign-in and
-install by Akshat is still to be done. Keep Impactor and Sideloadly in use.
+**Status:** Step 1 (console app that signs in and installs one IPA) is built and passes every check
+that needs no account; a real sign-in and install by Akshat is next. Keep Impactor and Sideloadly in use.
 
 ## Files
 
