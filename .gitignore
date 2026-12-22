@@ -1,0 +1,9 @@
+/target
+/dist
+/local
+*.ipa
+*.pem
+*.p12
+*.key
+*.mobileprovision
+state.plist

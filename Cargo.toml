@@ -1,0 +1,69 @@
+[workspace]
+resolver = "3"
+members = [
+    "app",
+    "engine/decompress",
+    "engine/omnisette",
+    "engine/plume_core",
+    "engine/plume_utils",
+]
+default-members = ["app"]
+
+# Applies to the engine crates copied from Impactor (see engine/README.md).
+[workspace.package]
+edition = "2024"
+version = "2.7.3"
+authors = ["C <claration@riseup.net>"]
+license = "MIT"
+repository = "https://github.com/claration/Impactor"
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+strip = "symbols"
+
+[workspace.dependencies]
+tokio = { version = "1.43", features = ["rt-multi-thread"] }
+# Application
+idevice = { git = "https://github.com/jkcoxson/idevice", rev = "5171e34e3a236842af1160a84d955d037ddca3af", default-features = false, features = [
+    "full",
+    "ring",
+] }
+plist = "1.8"
+goblin = "0.9"
+# Errors
+env_logger = "0.11"
+log = "0.4"
+thiserror = "2.0"
+# Utils
+futures = { version = "0.3", default-features = false, features = ["std"] }
+rustls = { version = "0.23", default-features = false, features = [
+    "std",
+    "tls12",
+    "ring",
+] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+# Compression
+flate2 = "1.1"
+zip = "8.6"
+# Cryptography
+hex = "0.4"
+rand = "0.8"
+base64 = "0.22"
+sha2 = "0.11"
+regex = "1.11"
+uuid = { version = "1.3", features = ["v4", "fast-rng", "macro-diagnostics"] }
+# Requests
+reqwest = { version = "0.13", default-features = false, features = [
+    "blocking",
+    "json",
+    "rustls",
+    "gzip",
+    "system-proxy",
+] }
+chrono = { version = "0.4", default-features = false, features = ["std", "serde"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1" }
+
+[patch.crates-io]
+apple-codesign = { path = "engine/apple-codesign-0.29.0" }
