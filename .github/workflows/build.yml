@@ -39,7 +39,6 @@ jobs:
 
   windows-arm64:
     name: Windows ARM64 app
-    needs: test
     runs-on: windows-11-arm
     timeout-minutes: 60
     steps:
