@@ -89,12 +89,17 @@ button:disabled, button:disabled:hover { background: var(--soft); color: var(--q
 .view { display: grid; gap: 1.5rem; }
 .stack { display: grid; gap: 1.25rem; align-content: start; justify-items: start; } .stack > p { max-width: 60ch; }
 .warnings { list-style: none; display: grid; gap: .5rem; } .warnings li { background: var(--warn-soft); padding: .75rem 1rem; border-radius: var(--r); }
+/* File list */
+.files { list-style: none; border-bottom: 1px solid var(--line); }
+.files li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 15rem) 6rem; gap: .25rem 1.25rem; align-items: center; min-height: 4rem; padding-block: .5rem; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.files button { justify-self: end; } .files .off { color: var(--quiet); }
+@media (max-width: 44rem) { .files li { grid-template-columns: minmax(0, 1fr); } .files button { justify-self: start; } }
 body.drop .app { outline: 3px solid var(--accent); outline-offset: -3px; }
 </style>
 </head>
 <body>
 <div class="app">
-  <header class="bar"><nav aria-label="Pages"><button data-page="apps">Apps</button><button data-page="settings">Settings</button></nav><span class="small quiet" id="phone"></span></header>
+  <header class="bar"><nav aria-label="Pages"><button data-page="apps">Apps</button><button data-page="files">Files</button><button data-page="settings">Settings</button></nav><span class="small quiet" id="phone"></span></header>
   <main class="body main-body"><div id="banner" role="status" hidden></div><div id="view" class="view"></div></main>
   <footer class="foot" id="foot" hidden></footer>
 </div>
@@ -213,6 +218,38 @@ function settings() {
     ${row('Quit', 'Closing the window keeps renewal running. Quitting stops it until you open the app again.', '<button data-do="quit">Quit</button>')}</div>`;
 }
 
+// What each status says: label, explanation, button, and what the button does.
+const FILE = {
+  failed: ['Didn’t install', '', 'Try now', 'retry'],
+  ask: ['New version', 'Set to “Only tell me”', 'Install'],
+  waiting: ['New version'],
+  new: ['Not set up yet', '', 'Install'],
+  installed: ['Installed'],
+  spare: ['Skipped', 'Another file here is used instead'],
+  older: ['Skipped', 'Your iPhone has a newer build'],
+  unclear: ['Skipped', 'Its build number can’t be compared'],
+  unreadable: ['Can’t be read', 'It may still be copying'],
+};
+const fileName = f => `${f.app ?? 'Unknown app'} ${f.version}`.trim();
+const waits = () => !S.account ? 'once you sign in to Apple' : S.phone === 'none' ? 'when your iPhone is back' : 'in a moment';
+
+function files() {
+  const first = S.files[0], same = S.files.filter(f => f.status === first?.status), one = same.length === 1;
+  if (!first) return head('No IPA files yet', 'Put one in Downloads\\IPAs and it shows up here with the app it belongs to.');
+  const title = {
+    failed: () => [one ? `${fileName(first)} didn’t install` : `${same.length} new versions didn’t install`, 'It tries again by itself. The version on your iPhone still works.'],
+    ask: () => [one ? `${fileName(first)} is waiting for you` : `${same.length} new versions are waiting for you`, 'You asked to be told first. Install when you’re ready.'],
+    waiting: () => [one ? `${fileName(first)} is ready` : `${same.length} new versions are ready`, `Installs by itself ${waits()}.`],
+    new: () => [one ? `${first.app ?? 'One app'} isn’t set up yet` : `${same.length} files aren’t set up yet`, 'Install an app once. After that, new versions install by themselves.'],
+  }[first.status]?.() ?? [same.length === S.files.length && first.status === 'installed' ? 'All files are installed' : 'Nothing to install', 'Nothing for you to do.'];
+  return head(...title) + `<ul class="files">${S.files.map(f => {
+    const [label, text, button, action] = FILE[f.status], note = f.note ?? (f.status === 'waiting' ? `Installs ${waits()}` : text);
+    const off = ['spare', 'older', 'unclear', 'unreadable'].includes(f.status);
+    const does = action ? `data-do="${action}"` : `data-install="${esc(f.file)}" class="primary"`;
+    return `<li class="${off ? 'off' : ''}"><div><h3>${esc(fileName(f))}</h3><p class="small quiet">${esc(f.file)}</p></div><div><p class="${f.status === 'failed' ? 't-bad' : ''}">${label}</p>${note ? `<p class="small quiet">${esc(note)}</p>` : ''}</div>${button ? `<button ${does} aria-label="${button} ${esc(fileName(f))}">${button}</button>` : ''}</li>`;
+  }).join('')}</ul>`;
+}
+
 function render(state) {
   if (state) S = state;
   if (!S) return;
@@ -226,22 +263,25 @@ function render(state) {
   else if (S.ask) view = `<div class="stack">${ask()}</div>`;
   else if (S.busy) view = busy();
   else if (page === 'signin') view = `<div class="stack">${signIn()}</div>`;
+  else if (page === 'files') view = files();
   else if (S.apps.length) view = status() + calendar();
   else if (S.account) view = head('No apps yet', 'Choose an IPA to install it. Renewal starts by itself afterwards.', 'Choose IPA', 'choose');
   else view = head('Sign in to start', 'Signing in once lets this app install and renew your own iPhone apps.', 'Sign in', 'page-signin');
   put('view', view);
   put('foot', ready && S.apps.length ? '<span class="small quiet">Drop an IPA here, or put a new version in Downloads\\IPAs.</span><span class="actions"><button data-do="renew">Renew all now</button><button data-do="choose">Choose IPA</button></span>'
-    : page === 'apps' && S.busy?.next ? `<span class="small quiet">${esc(S.busy.next)} is next.</span>` : '');
+    : page === 'files' && !working ? '<span class="small quiet">New versions go in Downloads\\IPAs. File names don’t matter.</span><span class="actions"><button data-do="inbox">Open folder</button><button data-do="choose">Choose IPA</button></span>'
+    : page !== 'settings' && S.busy?.next ? `<span class="small quiet">${esc(S.busy.next)} is next.</span>` : '');
 }
 
 document.addEventListener('click', event => {
   const b = event.target.closest('button');
   if (!b) return;
   const d = b.dataset;
-  if (d.page) { page = d.page; forgetting = null; render(); }
+  if (d.page) { page = d.page; forgetting = null; render(); if (page === 'files') send({ do: 'look' }); }
   else if (d.do?.startsWith('page-')) { page = d.do.slice(5); render(); }
   else if (d.do === 'keep') { forgetting = null; render(); }
   else if (d.do) send({ do: d.do });
+  else if (d.install) send({ do: 'install', file: d.install });
   else if (d.askForget) { forgetting = d.askForget; render(); }
   else if (d.forget) { forgetting = null; send({ do: 'forget', id: d.forget }); }
   else if (d.answer) {
@@ -262,6 +302,8 @@ document.addEventListener('change', event => {
   const { key, id } = event.target.dataset, value = event.target.value;
   if (key) send({ do: 'set', change: { key, value: key === 'tray' ? value === 'true' : key === 'updates' ? { id, on: value === 'on' } : value } });
 });
+// Files may have changed while another window was in front.
+window.addEventListener('focus', () => { if (page === 'files') send({ do: 'look' }); });
 // Days pass while the window is open.
 setInterval(() => render(), 60000);
 send({ do: 'ready' });

@@ -72,7 +72,7 @@ struct Worker {
     present: bool,
     inbox: Inbox,
     /// Newer versions that were announced or failed to install, by file and build.
-    tried: HashMap<(PathBuf, String), (Trouble, i64)>,
+    tried: HashMap<(PathBuf, String), (Trouble, i64, String)>,
 }
 
 impl Worker {
@@ -83,8 +83,8 @@ impl Worker {
             self.look();
             let pause = if self.present { LOOK_EVERY } else { LOOK_AGAIN };
             let command = match commands.recv_timeout(pause) {
+                Ok(Command::Look) | Err(RecvTimeoutError::Timeout) => continue,
                 Ok(command) => command,
-                Err(RecvTimeoutError::Timeout) => continue,
                 Err(RecvTimeoutError::Disconnected) => return,
             };
             self.host.change(|state| state.message = None);
@@ -94,7 +94,7 @@ impl Worker {
                     (self.host.publish)(Event::Quit);
                     return;
                 }
-                Command::Dismiss => {}
+                Command::Dismiss | Command::Look => {}
                 Command::Retry => {
                     self.failed = None;
                     self.tried.clear();
@@ -168,7 +168,22 @@ impl Worker {
             .unwrap_or_else(|_| Err(anyhow!("Apple or the iPhone sent an unexpected reply")))
     }
 
+    /// Shows the files in Downloads\IPAs and what happens to each.
+    fn list(&mut self) {
+        let found = inbox::folder().map_or_else(Default::default, |dir| self.inbox.look(&dir));
+        let memory = self.memory(|memory| memory.clone());
+        let files = inbox::list(&memory.apps, &memory.settings.ask_first, &found, |ipa| {
+            // Without the iPhone or a network it simply waits.
+            match self.tried.get(&(ipa.path.clone(), ipa.build.clone())) {
+                Some((Trouble::SignIn | Trouble::Other, _, text)) => Some(text.clone()),
+                _ => None,
+            }
+        });
+        self.host.change(|state| state.files = files);
+    }
+
     fn look(&mut self) {
+        self.list();
         let seen = self.runtime.block_on(phone::presence());
         // Sent every time: the days left change by themselves, and a command in a terminal may have
         // added an app.
@@ -189,6 +204,7 @@ impl Worker {
         // An update also starts a new seven days, so it goes before renewal.
         let memory = if self.update(&memory) {
             self.refresh();
+            self.list();
             self.memory(|memory| memory.clone())
         } else {
             memory
@@ -239,14 +255,15 @@ impl Worker {
         let Some(dir) = inbox::folder() else {
             return false;
         };
-        let ipas = self.inbox.look(&dir);
+        let ipas = self.inbox.look(&dir).ipas;
         let mut worked = false;
         for (app, ipa) in inbox::updates(&memory.apps, &ipas) {
             let key = (ipa.path.clone(), ipa.build.clone());
-            let tried = self.tried.get(&key).copied();
+            let tried = self.tried.get(&key).cloned();
             if memory.settings.ask_first.contains(&app.source_id) {
                 if tried.is_none() {
-                    self.tried.insert(key, (Trouble::Other, now()));
+                    self.tried
+                        .insert(key, (Trouble::Other, now(), String::new()));
                     let alert = ready_alert(&app, &ipa);
                     self.host
                         .finish(true, format!("{}. {}", alert.title, alert.text));
@@ -254,8 +271,9 @@ impl Worker {
                 }
                 continue;
             }
-            let wait = tried
-                .is_some_and(|(trouble, at)| (at..renew::next_try(trouble, at)).contains(&now()));
+            let wait = tried.as_ref().is_some_and(|(trouble, at, _)| {
+                (*at..renew::next_try(*trouble, *at)).contains(&now())
+            });
             if wait || !self.present || self.store.account().ok().flatten().is_none() {
                 continue;
             }
@@ -278,11 +296,11 @@ impl Worker {
                 }
                 Err(error) => {
                     let kind = install::trouble(&error);
-                    self.tried.insert(key, (kind, now()));
+                    self.tried.insert(key, (kind, now(), format!("{error:#}")));
                     let text = format!("{} was not updated: {error:#}", app.name);
                     self.host.say(&text);
                     // A missing iPhone or network passes by itself, so only the log says so.
-                    let told = tried.is_some_and(|(before, _)| before == kind);
+                    let told = tried.is_some_and(|(before, ..)| before == kind);
                     if !told && matches!(kind, Trouble::SignIn | Trouble::Other) {
                         self.host.finish(false, text);
                         (self.host.publish)(Event::Alert(Alert {
@@ -485,7 +503,7 @@ fn names(names: &[String]) -> String {
 fn ready_alert(app: &App, ipa: &Ipa) -> Alert {
     Alert {
         title: format!("{} {} is ready", app.name, ipa.version),
-        text: "Back up the app if you need to, then install it with Choose IPA.".into(),
+        text: "Back up the app if you need to, then install it on the Files page.".into(),
         button: Some("Open"),
     }
 }

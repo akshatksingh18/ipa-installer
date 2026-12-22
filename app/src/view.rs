@@ -22,6 +22,39 @@ pub struct State {
     pub ask: Option<Ask>,
     pub problem: Option<Problem>,
     pub message: Option<Message>,
+    /// The IPA files in Downloads\IPAs, the ones that need something first.
+    pub files: Vec<File>,
+}
+
+/// One IPA file and what happens to it.
+#[derive(Serialize, Debug, Clone, PartialEq)]
+pub struct File {
+    pub file: String,
+    pub app: Option<String>,
+    pub version: String,
+    pub status: FileStatus,
+    /// Why it was not installed.
+    pub note: Option<String>,
+}
+
+/// In the order the page lists them.
+#[derive(Serialize, Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "lowercase")]
+pub enum FileStatus {
+    Failed,
+    /// A newer version of an app that is only announced.
+    Ask,
+    /// A newer version that installs by itself.
+    Waiting,
+    /// Of an app that is not kept renewed.
+    New,
+    Installed,
+    /// Newer than the iPhone's, but another file goes first.
+    Spare,
+    Older,
+    /// Its build cannot be compared with the iPhone's.
+    Unclear,
+    Unreadable,
 }
 
 #[derive(Serialize, Debug, Clone)]
@@ -74,6 +107,8 @@ pub struct Phone {
 pub enum Command {
     RenewAll,
     Retry,
+    /// Look at the iPhone and the folder now.
+    Look,
     Install(PathBuf),
     SignIn {
         email: String,

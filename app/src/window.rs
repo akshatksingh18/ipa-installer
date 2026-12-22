@@ -1,7 +1,7 @@
 //! The window, the tray icon and the Windows alerts. The page is `ui/index.html`; the work happens
 //! in `worker.rs`. The page is only in memory while the window is open.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Sender, channel};
 
@@ -51,13 +51,16 @@ enum PageMessage {
     Ready,
     Renew,
     Retry,
+    Look,
     Choose,
+    Install { file: String },
     SignIn { email: String, password: String },
     SignOut,
     Set { change: Change },
     Forget { id: String },
     Dismiss,
     Folder,
+    Inbox,
     Answer { answer: Answer },
     Quit,
 }
@@ -191,7 +194,16 @@ impl App {
             PageMessage::Ready => self.draw(),
             PageMessage::Renew => self.when_idle(Command::RenewAll),
             PageMessage::Retry => self.when_idle(Command::Retry),
+            PageMessage::Look => self.when_idle(Command::Look),
             PageMessage::Choose => self.choose(),
+            PageMessage::Install { file } => {
+                let listed = |s: &State| s.files.iter().any(|f| f.file == file);
+                if let Some(dir) = inbox::folder()
+                    && self.state.as_deref().is_some_and(listed)
+                {
+                    self.when_idle(Command::Install(dir.join(file)));
+                }
+            }
             PageMessage::SignIn { email, password } => {
                 self.when_idle(Command::SignIn { email, password });
             }
@@ -201,10 +213,14 @@ impl App {
             PageMessage::Dismiss => self.send(Command::Dismiss),
             PageMessage::Folder => {
                 if let Ok(dir) = Store::open().and_then(|store| store.ipa_dir()) {
-                    std::process::Command::new("explorer.exe")
-                        .arg(dir)
-                        .spawn()
-                        .ok();
+                    open_folder(&dir);
+                }
+            }
+            PageMessage::Inbox => {
+                if let Some(dir) = inbox::place()
+                    && std::fs::create_dir_all(&dir).is_ok()
+                {
+                    open_folder(&dir);
                 }
             }
             PageMessage::Answer { answer } => {
@@ -470,6 +486,13 @@ impl Signals {
     }
 }
 
+fn open_folder(dir: &Path) {
+    std::process::Command::new("explorer.exe")
+        .arg(dir)
+        .spawn()
+        .ok();
+}
+
 /// Opens the event, and says whether another copy had already made it.
 fn named_event(name: &str) -> (HANDLE, bool) {
     let name: Vec<u16> = name.encode_utf16().chain([0]).collect();
@@ -491,6 +514,9 @@ mod tests {
             r#"{"do":"signin","email":"a@example.com","password":"b"}"#,
             r#"{"do":"set","change":{"key":"alerts","value":"every"}}"#,
             r#"{"do":"answer","answer":{"kind":"pick","value":1}}"#,
+            r#"{"do":"look"}"#,
+            r#"{"do":"install","file":"App-1.0.ipa"}"#,
+            r#"{"do":"inbox"}"#,
             r#"{"do":"forget","id":"com.example.app.TEAM123456"}"#,
         ] {
             assert!(serde_json::from_str::<PageMessage>(text).is_ok(), "{text}");

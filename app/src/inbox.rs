@@ -10,6 +10,7 @@ use zip::ZipArchive;
 use crate::install::is_ipa;
 use crate::plan::is_newer;
 use crate::renew::App;
+use crate::view::{File, FileStatus};
 
 /// Far more than any app's main settings file needs.
 const PLIST_LIMIT: u64 = 4 * 1024 * 1024;
@@ -19,15 +20,27 @@ const PLIST_LIMIT: u64 = 4 * 1024 * 1024;
 pub struct Ipa {
     pub path: PathBuf,
     pub source_id: String,
+    pub name: Option<String>,
     pub version: String,
     pub build: String,
 }
 
+/// Where the folder belongs.
+pub fn place() -> Option<PathBuf> {
+    std::env::var_os("USERPROFILE").map(|home| PathBuf::from(home).join("Downloads").join("IPAs"))
+}
+
 /// The folder, when it exists.
 pub fn folder() -> Option<PathBuf> {
-    std::env::var_os("USERPROFILE")
-        .map(|home| PathBuf::from(home).join("Downloads").join("IPAs"))
-        .filter(|dir| dir.is_dir())
+    place().filter(|dir| dir.is_dir())
+}
+
+/// What the folder holds, in the order of the file names.
+#[derive(Debug, Default)]
+pub struct Found {
+    pub ipas: Vec<Ipa>,
+    /// Damaged, or still being copied.
+    pub unreadable: Vec<PathBuf>,
 }
 
 /// Remembers the files it has read, because it looks every few seconds.
@@ -37,8 +50,8 @@ pub struct Inbox {
 }
 
 impl Inbox {
-    /// Every readable IPA in the folder. One that is still being copied is not readable yet.
-    pub fn look(&mut self, dir: &Path) -> Vec<Ipa> {
+    pub fn look(&mut self, dir: &Path) -> Found {
+        let mut found = Found::default();
         let mut before = std::mem::take(&mut self.read);
         for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
             let path = entry.path();
@@ -54,11 +67,17 @@ impl Inbox {
                 Some((c, s, ipa)) if (c, s) == (changed, size) => Some(ipa),
                 _ => read(&path),
             };
-            if let Some(ipa) = ipa {
-                self.read.insert(path, (changed, size, ipa));
+            match ipa {
+                Some(ipa) => {
+                    found.ipas.push(ipa.clone());
+                    self.read.insert(path, (changed, size, ipa));
+                }
+                None => found.unreadable.push(path),
             }
         }
-        self.read.values().map(|(_, _, ipa)| ipa.clone()).collect()
+        found.ipas.sort_by(|a, b| a.path.cmp(&b.path));
+        found.unreadable.sort();
+        found
     }
 }
 
@@ -79,6 +98,7 @@ fn read(path: &Path) -> Option<Ipa> {
     Some(Ipa {
         path: path.to_path_buf(),
         source_id: text("CFBundleIdentifier")?,
+        name: text("CFBundleDisplayName").or_else(|| text("CFBundleName")),
         version: text("CFBundleShortVersionString").unwrap_or_default(),
         build: text("CFBundleVersion")?,
     })
@@ -102,6 +122,65 @@ pub fn updates(apps: &[App], ipas: &[Ipa]) -> Vec<(App, Ipa)> {
         .collect()
 }
 
+/// Every file with its app and what happens to it. `failure` says why an update did not install.
+pub fn list(
+    apps: &[App],
+    ask_first: &[String],
+    found: &Found,
+    failure: impl Fn(&Ipa) -> Option<String>,
+) -> Vec<File> {
+    let next = updates(apps, &found.ipas);
+    let mut files: Vec<File> = found
+        .ipas
+        .iter()
+        .map(|ipa| {
+            let app = apps.iter().find(|app| app.source_id == ipa.source_id);
+            let mut note = None;
+            let status = match app {
+                None => FileStatus::New,
+                Some(app) if app.build == ipa.build => FileStatus::Installed,
+                Some(app) if next.iter().any(|(_, first)| first.path == ipa.path) => {
+                    if ask_first.contains(&app.source_id) {
+                        FileStatus::Ask
+                    } else {
+                        note = failure(ipa);
+                        match note {
+                            Some(_) => FileStatus::Failed,
+                            None => FileStatus::Waiting,
+                        }
+                    }
+                }
+                Some(app) if is_newer(&app.build, &ipa.build) => FileStatus::Spare,
+                Some(app) if is_newer(&ipa.build, &app.build) => FileStatus::Older,
+                Some(_) => FileStatus::Unclear,
+            };
+            File {
+                file: file_name(&ipa.path),
+                app: app.map(|app| app.name.clone()).or(ipa.name.clone()),
+                version: ipa.version.clone(),
+                status,
+                note,
+            }
+        })
+        .chain(found.unreadable.iter().map(|path| File {
+            file: file_name(path),
+            app: None,
+            version: String::new(),
+            status: FileStatus::Unreadable,
+            note: None,
+        }))
+        .collect();
+    files.sort_by_key(|file| file.status);
+    files
+}
+
+fn file_name(path: &Path) -> String {
+    path.file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned()
+}
+
 #[cfg(test)]
 mod tests {
     use std::io::Write;
@@ -112,6 +191,7 @@ mod tests {
         Ipa {
             path: format!("{source_id}-{build}.ipa").into(),
             source_id: source_id.into(),
+            name: Some("From the file".into()),
             version: "1.0".into(),
             build: build.into(),
         }
@@ -140,6 +220,44 @@ mod tests {
     fn other_apps_and_unclear_builds_are_left_alone() {
         let files = [ipa("new", "2"), ipa("a", "beta"), ipa("a", "8")];
         assert!(updates(&[app("a", "9")], &files).is_empty());
+    }
+
+    #[test]
+    fn every_file_says_its_app_and_what_happens_to_it() {
+        let found = Found {
+            ipas: vec![
+                ipa("a", "8"),
+                ipa("a", "9"),
+                ipa("a", "10"),
+                ipa("a", "11"),
+                ipa("a", "beta"),
+                ipa("asks", "2"),
+                ipa("fails", "2"),
+                ipa("other", "1"),
+            ],
+            unreadable: vec!["C.ipa".into()],
+        };
+        let apps = [app("a", "9"), app("asks", "1"), app("fails", "1")];
+        let failure = |ipa: &Ipa| (ipa.source_id == "fails").then(|| "Apple said no".into());
+        let files = list(&apps, &["asks".into()], &found, failure);
+        let seen: Vec<_> = files.iter().map(|f| (f.status, f.file.as_str())).collect();
+        assert_eq!(
+            seen,
+            [
+                (FileStatus::Failed, "fails-2.ipa"),
+                (FileStatus::Ask, "asks-2.ipa"),
+                (FileStatus::Waiting, "a-11.ipa"),
+                (FileStatus::New, "other-1.ipa"),
+                (FileStatus::Installed, "a-9.ipa"),
+                (FileStatus::Spare, "a-10.ipa"),
+                (FileStatus::Older, "a-8.ipa"),
+                (FileStatus::Unclear, "a-beta.ipa"),
+                (FileStatus::Unreadable, "C.ipa"),
+            ]
+        );
+        assert_eq!(files[0].note.as_deref(), Some("Apple said no"));
+        assert_eq!(files[0].app.as_deref(), Some("App"));
+        assert_eq!(files[3].app.as_deref(), Some("From the file"));
     }
 
     fn write_ipa(path: &Path, build: &str) {
