@@ -5,7 +5,8 @@ Apple ID. It is built on Impactor's code and is meant to replace Impactor and Si
 
 **Status:** Steps 1 and 2 are done: Music App (Wi-Fi) and FlowState (cable) were updated in place and
 kept their data and Apple Health access. Step 3, the window and automatic renewal, is installed and keeps
-both apps renewed; Music App passed a renewal started by hand. The first automatic one is due
+both apps renewed; Music App passed renewals started by hand, by cable and over Wi-Fi, also
+with the iPhone asleep at the start. The first automatic one is due
 2026-12-26. Keep Impactor and Sideloadly in use until the gate in `todo.md` passes.
 
 ## Files

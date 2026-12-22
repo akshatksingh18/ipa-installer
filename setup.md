@@ -31,7 +31,7 @@ copy, and whether Apple allowed Apple Health.
 A locked iPhone leaves the Wi-Fi and comes back for only about half a minute at a time, so the window
 looks every few seconds while it is away and every minute while it is there. If Apple's device service has not noticed it, the app asks
 for it on the Wi-Fi itself and connects directly, with the trust record in `C:\ProgramData\Apple\Lockdown`.
-Both must be on the same network, and Wi-Fi sync must be on for the iPhone. An app is due at 3 days left (or 6, with "Every day");
+"Renew all now" and the commands wait up to four minutes for it. Both must be on the same network, and Wi-Fi sync must be on for the iPhone. An app is due at 3 days left (or 6, with "Every day");
 its saved IPA is signed again and installed over itself. The expiry is read from the iPhone first, so
 an app another tool renewed is skipped. After a failure it tries again: iPhone missing for an hour
 (tried as soon as it is back), no internet 30 minutes, refused by Apple or the iPhone 3 hours, sign-in needed
