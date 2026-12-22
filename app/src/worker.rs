@@ -170,7 +170,9 @@ impl Worker {
 
     /// Shows the files in Downloads\IPAs and what happens to each.
     fn list(&mut self) {
-        let found = inbox::folder().map_or_else(Default::default, |dir| self.inbox.look(&dir));
+        let found = inbox::folder()
+            .map(|dir| self.inbox.look(&dir))
+            .unwrap_or_default();
         let memory = self.memory(|memory| memory.clone());
         let files = inbox::list(&memory.apps, &memory.settings.ask_first, &found, |ipa| {
             // Without the iPhone or a network it simply waits.

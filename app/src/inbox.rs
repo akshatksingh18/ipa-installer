@@ -290,7 +290,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("A.ipa");
         let mut inbox = Inbox::default();
-        assert!(inbox.look(&dir).is_empty());
+        assert!(inbox.look(&dir).ipas.is_empty());
 
         write_ipa(&path, "10");
         let whole = std::fs::read(&path).unwrap();
@@ -299,17 +299,19 @@ mod tests {
         half[whole.len() / 2..].fill(0);
         std::fs::write(&path, half).unwrap();
         std::fs::write(dir.join("notes.txt"), "x").unwrap();
-        assert!(inbox.look(&dir).is_empty());
+        let found = inbox.look(&dir);
+        assert!(found.ipas.is_empty());
+        assert_eq!(found.unreadable, [path.clone()]);
 
         std::fs::write(&path, whole).unwrap();
-        let found = inbox.look(&dir);
+        let found = inbox.look(&dir).ipas;
         assert_eq!(found.len(), 1);
         assert_eq!((&*found[0].source_id, &*found[0].build), ("a", "10"));
 
         write_ipa(&path, "1000");
-        assert_eq!(inbox.look(&dir)[0].build, "1000");
+        assert_eq!(inbox.look(&dir).ipas[0].build, "1000");
         std::fs::remove_file(&path).unwrap();
-        assert!(inbox.look(&dir).is_empty());
+        assert!(inbox.look(&dir).ipas.is_empty());
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
