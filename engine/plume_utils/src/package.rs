@@ -31,7 +31,11 @@ impl Package {
         let file = fs::File::open(&out_package_file)?;
         let mut archive = ZipArchive::new(file)?;
         let archive_entries = (0..archive.len())
-            .filter_map(|i| archive.by_index(i).ok().map(|f| f.name().to_string()))
+            .filter_map(|i| {
+                let entry = archive.by_index(i).ok()?;
+                let name = entry.name().ok()?.into_owned();
+                Some(name)
+            })
             .collect::<Vec<_>>();
 
         let info_plist_dictionary =
@@ -196,7 +200,7 @@ impl Package {
             zip: &mut zip::ZipWriter<fs::File>,
             path: &PathBuf,
             prefix: &PathBuf,
-            options: &FileOptions<'_, zip::write::ExtendedFileOptions>,
+            options: &FileOptions<'_, '_, zip::write::ExtendedFileOptions>,
         ) -> Result<(), Error> {
             for entry in fs::read_dir(path)? {
                 let entry = entry?;
