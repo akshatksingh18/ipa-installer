@@ -63,13 +63,14 @@ async fn new_sign_in(store: &Store) -> Result<(DeveloperSession, SavedAccount)> 
         .interact()?;
 
     let credentials = (email.clone(), password);
-    let account = Account::login(
-        || Ok(credentials.clone()),
-        ask_for_code,
-        identity(store, &server)?,
-    )
-    .await
-    .map_err(explain_sign_in)?;
+    println!("  Getting a Mac identity (can take a minute the first time)...");
+    let mac = AnisetteData::new(identity(store, &server)?)
+        .await
+        .context("Could not get a Mac identity")?;
+    println!("  Signing in with Apple...");
+    let account = Account::login_with_anisette(|| Ok(credentials.clone()), ask_for_code, mac)
+        .await
+        .map_err(explain_sign_in)?;
     drop(credentials);
 
     let session = DeveloperSession::using_account(account).await?;
@@ -123,6 +124,9 @@ fn explain_sign_in(error: Error) -> anyhow::Error {
         Error::Bad2faCode => anyhow!("That code was not right. Start again to get a new one"),
         Error::ExtraStep(step) => anyhow!(
             "Apple wants an extra step first ({step}). Sign in at account.apple.com, finish it there, then try again"
+        ),
+        Error::GeneralHttpError { status: 503, .. } => anyhow!(
+            "Apple turned the sign-in away (503). This is not about your password. Try once more in a few minutes; if it repeats, Apple has probably started refusing the Mac identity this app uses"
         ),
         other => anyhow!(other).context("Sign-in failed"),
     }
@@ -210,10 +214,22 @@ pub async fn check_sign_in(store: &Store) -> Result<()> {
         .await
         .context("Could not make a secure connection to Apple")?;
     println!("  Secure connection to Apple's sign-in server works.");
-    AnisetteData::new(identity(store, &server)?)
+    let mac = AnisetteData::new(identity(store, &server)?)
         .await
         .context("Could not get a Mac identity")?;
     println!("  Mac identity works.");
+    // No account is sent. Apple answers 503 to a Mac it refuses, and 401 to one it would let try.
+    let reply = plume_core::client()?
+        .post("https://gsa.apple.com/grandslam/GsService2")
+        .header("X-Mme-Client-Info", mac.get_header("x-mme-client-info")?)
+        .body("check")
+        .send()
+        .await
+        .context("Could not reach Apple's sign-in")?;
+    if reply.status().as_u16() == 503 {
+        bail!("Apple is refusing the Mac identity this app uses (503)");
+    }
+    println!("  Apple accepts this Mac identity.");
     Ok(())
 }
 

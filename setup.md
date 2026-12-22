@@ -28,6 +28,10 @@ certificate, the app offers to reuse its key from `%APPDATA%\PlumeImpactor`.
 Apple's servers, plus one Mac identity server: `mac-ani.jkcoxson.com`, the same one Impactor uses.
 Two alternatives are used only after asking. That server never receives the Apple ID or password.
 
+Apple answers 503 before checking the password when it refuses the Mac description we send.
+`check` tests this without an account; the description is `CLIENT_INFO` in
+`engine/omnisette/src/remote_anisette_v3.rs`.
+
 ## Build
 
 Rust 1.98.0, pinned in `build.yml`. Linux runs format, lint and logic tests; `windows-11-arm` runs

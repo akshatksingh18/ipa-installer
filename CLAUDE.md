@@ -10,7 +10,7 @@ that needs no account; a real sign-in and install by Akshat is next. Keep Impact
 
 - `todo.md` — read before planning work: the steps, their gates and open questions.
 - `setup.md` — read before building, running or changing CI: commands, data locations, sources.
-- `app/` — our code. `main.rs` is the install flow, `plan.rs` the tested decisions, `phone.rs` the
+- `app/` — our code; `build.rs` stops Windows asking for administrator rights. `main.rs` is the install flow, `plan.rs` the tested decisions, `phone.rs` the
   iPhone, `apple.rs` sign-in and certificates, `store.rs` encrypted storage.
 - `engine/` — code copied from Impactor; `engine/README.md` records the source and every change.
 - `.github/workflows/build.yml` — tests and the Windows ARM64 build.

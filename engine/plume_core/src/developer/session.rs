@@ -194,7 +194,7 @@ impl DeveloperSession {
     }
 
     async fn insert_anisette_headers(&self, headers: &mut HeaderMap) {
-        let valid_anisette = self.get_anisette().await;
+        let valid_anisette = self.get_anisette().await?;
         for (k, v) in valid_anisette.generate_headers(false, true, true) {
             headers.insert(
                 HeaderName::from_bytes(k.as_bytes()).unwrap(),

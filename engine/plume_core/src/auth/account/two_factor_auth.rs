@@ -137,7 +137,7 @@ impl Account {
         let identity_token = general_purpose::STANDARD.encode(format!("{}:{}", dsid, token));
 
         let mut headers = HeaderMap::new();
-        let valid_anisette = self.get_anisette().await;
+        let valid_anisette = self.get_anisette().await?;
         for (k, v) in valid_anisette.generate_headers(false, true, true) {
             headers.insert(
                 HeaderName::from_bytes(k.as_bytes()).unwrap(),

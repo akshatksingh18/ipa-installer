@@ -87,6 +87,8 @@ pub fn client() -> Result<reqwest::Client, Error> {
         // .danger_accept_invalid_certs(true)
         .http1_title_case_headers()
         .connection_verbose(true)
+        .connect_timeout(std::time::Duration::from_secs(15))
+        .timeout(std::time::Duration::from_secs(60))
         .build()?;
 
     Ok(client)

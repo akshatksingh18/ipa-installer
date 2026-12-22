@@ -18,7 +18,10 @@ Copied from [Impactor](https://github.com/claration/Impactor) v2.7.3, commit
   has `from_saved_key`, `new_key` and `request_new`, matches by key instead of machine name, and no longer
   exports a p12.
 - `omnisette`: the server can be chosen; HTTPS certificates are checked (upstream accepted any),
-  with Apple's root added for `gsa.apple.com`; requests time out after 30 seconds.
+  with Apple's root added for `gsa.apple.com`; requests time out after 30 seconds. Our own Mac
+  description replaces the server's, because Apple refuses `macOS;` with HTTP 503. Setting up an
+  identity has time limits and retries, and problems return errors instead of panicking.
+- `plume_core`: Apple requests time out after 60 seconds.
 - `plume_utils`: dropped the unused `plume_store` dependency.
 - `apple-codesign-0.29.0`: removed docs, tests, test certificates and the command-line program, so
   its own unit tests no longer build.

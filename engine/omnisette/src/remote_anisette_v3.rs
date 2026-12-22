@@ -1,8 +1,7 @@
 // Implementing the SideStore Anisette v3 protocol
 
-use std::{collections::HashMap, fs, io::Cursor, path::PathBuf};
+use std::{collections::HashMap, fs, io::Cursor, path::PathBuf, time::Duration};
 
-use crate::adi_proxy::LOOKUP_CLIENT_INFO;
 use async_trait::async_trait;
 use base64::Engine;
 use base64::engine::general_purpose;
@@ -18,6 +17,23 @@ use tokio_tungstenite::{connect_async, tungstenite::Message};
 use uuid::Uuid;
 
 use crate::{AnisetteError, anisette_headers_provider::AnisetteHeadersProvider};
+
+/// The Mac we say we are. The servers' own answer is not used: since November 2026 Apple returns
+/// HTTP 503 to any sign-in that says "macOS;", and refuses Macs that look too old.
+const CLIENT_INFO: &str =
+    "<MacBookPro13,3> <Mac OS X;26.6;25F84> <com.apple.AuthKit/1 (com.apple.akd/1.0)>";
+const USER_AGENT: &str = "akd/1.0 CFNetwork/811.5.4 Darwin/16.7.0";
+
+/// An identity belongs to the Mac it was made for, so change this name along with CLIENT_INFO.
+const STATE_FILE: &str = "state-26.6.plist";
+
+const CONNECT_LIMIT: Duration = Duration::from_secs(12);
+const REPLY_LIMIT: Duration = Duration::from_secs(20);
+const CONNECT_TRIES: usize = 3;
+
+fn no_answer() -> AnisetteError {
+    anyhow::anyhow!("The Mac identity server stopped answering. Try again in a minute").into()
+}
 
 fn plist_to_string<T: serde::Serialize>(value: &T) -> Result<String, plist::Error> {
     plist_to_buf(value).map(|val| String::from_utf8(val).unwrap())
@@ -76,12 +92,6 @@ fn base64_decode(data: &str) -> Vec<u8> {
     general_purpose::STANDARD.decode(data.trim()).unwrap()
 }
 
-#[derive(Deserialize)]
-struct AnisetteClientInfo {
-    client_info: String,
-    user_agent: String,
-}
-
 #[derive(Serialize, Deserialize)]
 pub struct AnisetteState {
     #[serde(
@@ -125,7 +135,6 @@ impl AnisetteState {
     }
 }
 pub struct AnisetteClient {
-    client_info: AnisetteClientInfo,
     url: String,
 }
 
@@ -190,28 +199,19 @@ fn make_reqwest() -> Result<Client, AnisetteError> {
 
 impl AnisetteClient {
     pub async fn new(url: String) -> Result<AnisetteClient, AnisetteError> {
-        let path = format!("{}/v3/client_info", url);
-        let http_client = make_reqwest()?;
-        let client_info = http_client
-            .get(path)
-            .send()
-            .await?
-            .json::<AnisetteClientInfo>()
-            .await?;
-        Ok(AnisetteClient { client_info, url })
+        Ok(AnisetteClient { url })
     }
 
     fn build_apple_request(
         &self,
         state: &AnisetteState,
         builder: RequestBuilder,
-        client_info: &str,
     ) -> RequestBuilder {
         let dt: DateTime<Utc> = Utc::now().round_subsecs(0);
 
         builder
-            .header("X-Mme-Client-Info", client_info)
-            .header("User-Agent", &self.client_info.user_agent)
+            .header("X-Mme-Client-Info", CLIENT_INFO)
+            .header("User-Agent", USER_AGENT)
             .header("Content-Type", "text/x-xml-plist")
             .header("X-Apple-I-MD-LU", encode_hex(&state.md_lu()))
             .header("X-Mme-Device-Id", state.device_id())
@@ -267,7 +267,7 @@ impl AnisetteClient {
                 if message.contains("-45061") {
                     Err(AnisetteError::AnisetteNotProvisioned)
                 } else {
-                    panic!("Unknown error {}", message)
+                    Err(anyhow::anyhow!("The Mac identity server said: {message}").into())
                 }
             }
             AnisetteHeaders::Headers {
@@ -278,7 +278,7 @@ impl AnisetteClient {
                 machine_id,
                 one_time_password,
                 routing_info,
-                device_description: self.client_info.client_info.clone(),
+                device_description: CLIENT_INFO.to_string(),
                 local_user_id: encode_hex(&state.md_lu()),
                 device_unique_identifier: state.device_id(),
             }),
@@ -292,7 +292,6 @@ impl AnisetteClient {
             .build_apple_request(
                 &state,
                 http_client.get("https://gsa.apple.com/grandslam/GsService2/lookup"),
-                LOOKUP_CLIENT_INFO,
             )
             .send()
             .await?;
@@ -324,7 +323,16 @@ impl AnisetteClient {
 
         let provision_ws_url =
             format!("{}/v3/provisioning_session", self.url).replace("https://", "wss://");
-        let (mut connection, _) = connect_async(&provision_ws_url).await?;
+        let mut tries = 0;
+        let mut connection = loop {
+            tries += 1;
+            match tokio::time::timeout(CONNECT_LIMIT, connect_async(&provision_ws_url)).await {
+                Ok(Ok((connection, _))) => break connection,
+                Ok(Err(error)) if tries == CONNECT_TRIES => return Err(error.into()),
+                Err(_) if tries == CONNECT_TRIES => return Err(no_answer()),
+                _ => debug!("Provisioning socket did not open, trying again"),
+            }
+        };
 
         #[derive(Deserialize)]
         #[serde(tag = "result")]
@@ -342,8 +350,9 @@ impl AnisetteClient {
         }
 
         loop {
-            let Some(Ok(data)) = connection.next().await else {
-                continue;
+            let data = match tokio::time::timeout(REPLY_LIMIT, connection.next()).await {
+                Ok(Some(data)) => data?,
+                Ok(None) | Err(_) => return Err(no_answer()),
             };
             if data.is_text() {
                 let txt = data.to_text().unwrap();
@@ -371,7 +380,6 @@ impl AnisetteClient {
                             .build_apple_request(
                                 state,
                                 http_client.post(start_provisioning_url),
-                                &self.client_info.client_info,
                             )
                             .body(plist_to_string(&body_data)?)
                             .send()
@@ -413,7 +421,6 @@ impl AnisetteClient {
                             .build_apple_request(
                                 state,
                                 http_client.post(end_provisioning_url),
-                                &self.client_info.client_info,
                             )
                             .body(plist_to_string(&body_data)?)
                             .send()
@@ -454,7 +461,7 @@ impl AnisetteClient {
                     }
                 }
             } else if data.is_close() {
-                break;
+                return Err(no_answer());
             }
         }
 
@@ -499,7 +506,7 @@ impl AnisetteHeadersProvider for RemoteAnisetteProviderV3 {
 
         fs::create_dir_all(&self.configuration_path)?;
 
-        let config_path = self.configuration_path.join("state.plist");
+        let config_path = self.configuration_path.join(STATE_FILE);
         if self.state.is_none() {
             self.state = Some(if let Ok(text) = plist::from_file(&config_path) {
                 text
@@ -522,7 +529,7 @@ impl AnisetteHeadersProvider for RemoteAnisetteProviderV3 {
                     plist::to_file_xml(config_path, state)?;
                     client.get_headers(&state).await?
                 } else {
-                    panic!()
+                    return Err(err);
                 }
             }
         };
