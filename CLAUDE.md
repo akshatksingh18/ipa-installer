@@ -8,7 +8,8 @@ kept their data and Apple Health access. Step 3, the window and automatic renewa
 both apps renewed; Music App passed renewals started by hand, by cable and over Wi-Fi, also
 with the iPhone asleep at the start. The first automatic one is due
 2026-12-26. The installed build has the slimmed-down engine and has updated Music App
-over Wi-Fi by itself from a newer IPA in `Downloads\IPAs`. Keep Impactor and Sideloadly in use until the gate in `todo.md` passes.
+over Wi-Fi by itself from a newer IPA in `Downloads\IPAs`;
+its Files page lists every file there. Keep Impactor and Sideloadly in use until the gate in `todo.md` passes.
 
 ## Files
 
@@ -16,7 +17,7 @@ over Wi-Fi by itself from a newer IPA in `Downloads\IPAs`. Keep Impactor and Sid
 - `setup.md` — read before building, running or changing CI: commands, data locations, sources.
 - `app/` — our code; `build.rs` stops Windows asking for administrator rights. In `app/src/`:
   `install.rs` is the one install flow, `plan.rs` and `renew.rs` the tested decisions, `phone.rs` the
-  iPhone, `direct.rs` finds it on Wi-Fi without Apple's device service, `inbox.rs` finds newer IPAs in `Downloads\IPAs`, `apple.rs` sign-in and certificates, `store.rs` encrypted storage, `host.rs` how the flow
+  iPhone, `direct.rs` finds it on Wi-Fi without Apple's device service, `inbox.rs` matches the IPAs in `Downloads\IPAs` to apps and finds newer ones, `apple.rs` sign-in and certificates, `store.rs` encrypted storage, `host.rs` how the flow
   asks a person, `main.rs` the commands. `worker.rs` renews in the background, `view.rs` is what it
   and the window exchange, `window.rs` the window, tray icon and alerts
   (`bin/ipa-installer-app.rs` starts it). `app/ui/` holds the page and the icon with its script.

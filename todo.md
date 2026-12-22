@@ -9,7 +9,8 @@
    - Gate: FlowState and Music App each complete a real renewal by themselves (`log.txt` in the data
      folder shows it). Impactor may refresh them first, which hides the proof but does no harm. Only then retire Impactor and
      Sideloadly.
-   - Still untried by hand: dropping an IPA on the window and the tray icon's right-click menu.
+   - Still untried by hand: dropping an IPA on the window, the tray icon's right-click menu, and Install
+     and Try now on the Files page.
 
 ## Later
 
