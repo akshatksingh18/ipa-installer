@@ -5,6 +5,7 @@
    - Gate: Apple Health access and all data survive. Back up FlowState first.
 3. **Renewal** — renew in the background before the seven days end, with a clear alert on failure,
    and a proper window (mockups first).
+   - The iPhone can drop off Wi-Fi while unlocked, so keep retrying and alert days before expiry.
    - Gate: FlowState and Music App each complete a real renewal. Only then retire Impactor and
      Sideloadly.
 
