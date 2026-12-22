@@ -7,7 +7,8 @@ Apple ID. It is built on Impactor's code and is meant to replace Impactor and Si
 kept their data and Apple Health access. Step 3, the window and automatic renewal, is installed and keeps
 both apps renewed; Music App passed renewals started by hand, by cable and over Wi-Fi, also
 with the iPhone asleep at the start. The first automatic one is due
-2026-12-26. Keep Impactor and Sideloadly in use until the gate in `todo.md` passes.
+2026-12-26. The installed build has the slimmed-down engine; it has not signed or sent an app to the
+iPhone yet. Keep Impactor and Sideloadly in use until the gate in `todo.md` passes.
 
 ## Files
 
