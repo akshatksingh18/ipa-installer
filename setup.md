@@ -2,15 +2,23 @@
 
 ## Run
 
-`ipa-installer.exe` is built by GitHub Actions (artifact `ipa-installer-windows-arm64`);
-the newest download is kept in the git-ignored `dist/`. It needs
-the Apple Devices app and the iPhone on a cable the first time.
+GitHub Actions builds everything (artifact `ipa-installer-windows-arm64`); the newest download is
+kept in the git-ignored `dist/`. It needs the Apple Devices app, and the iPhone on a cable the first
+time.
+
+**Window:** run `dist\install.ps1` in a normal terminal to install or update it, or with `-Remove` to
+remove it. It installs to `%LOCALAPPDATA%\Programs\IPA Installer`, adds a Start menu entry and starts
+with Windows as `"IPA Installer.exe" --background`. Closing the window keeps renewal running; Quit
+stops it. The PC must be awake to renew.
+
+**Commands**, for `ipa-installer.exe`:
 
 | Command | Does |
 | --- | --- |
 | `ipa-installer` | Full install; lists the IPAs in `Downloads\IPAs` |
 | `ipa-installer sign-in` | One-time sign-in and signing certificate; installs nothing |
 | `ipa-installer update <ipa>` | Updates an installed app with the saved sign-in, asking nothing. Stops on a new app, second copy, older build or lost permission |
+| `ipa-installer track <ipa>` | Starts renewing an app another tool installed, without reinstalling. Needs the same build and Apple ID |
 | `ipa-installer check` | Tests the iPhone connection, Apple's sign-in server and the Mac identity, no sign-in |
 | `ipa-installer test-sign <ipa>` | Signs a throwaway copy, no Apple ID or iPhone |
 | `ipa-installer sign-out` | Forgets the saved sign-in; keeps the signing key |
@@ -18,12 +26,27 @@ the Apple Devices app and the iPhone on a cable the first time.
 Before anything reaches the phone it shows whether the install is an update, a new app or a second
 copy, and whether Apple allowed Apple Health.
 
+## Renewal
+
+Every minute the window looks for the iPhone. An app is due at 3 days left (or 6, with "Every day");
+its saved IPA is signed again and installed over itself. The expiry is read from the iPhone first, so
+an app another tool renewed is skipped. After a failure it tries again: iPhone missing 10 minutes (or
+as soon as it is back), no internet 30 minutes, refused by Apple or the iPhone 3 hours, sign-in needed
+12 hours. Alerts come at once for a sign-in, otherwise at 2 days left, at most about once a day.
+`log.txt` in the data folder shows what happened. Windows' Do Not Disturb hides the alert banner; the
+alert then waits in the notification centre.
+
 ## Data
 
-`%LOCALAPPDATA%\IpaInstaller` (`IPA_INSTALLER_DATA` overrides it): the Apple session and signing key,
-encrypted with Windows DPAPI for this Windows user, and the Mac identity state, which is not
-encrypted. It cannot be copied to another PC; sign in again there. If Impactor already has a working
-certificate, the app offers to reuse its key from `%APPDATA%\PlumeImpactor`.
+`%LOCALAPPDATA%\IpaInstaller` (`IPA_INSTALLER_DATA` overrides it).
+
+- Encrypted with Windows DPAPI for this Windows user: the Apple session, the signing key, and the
+  renewed apps and settings. They cannot be copied to another PC; sign in again there.
+- Not encrypted: the Mac identity state, the last IPA of each app (`ipas\`), and `log.txt`, which holds
+  no account details.
+
+If Impactor already has a working certificate, the app offers to reuse its key from
+`%APPDATA%\PlumeImpactor`.
 
 ## Network
 
@@ -36,5 +59,6 @@ Apple answers 503 before checking the password when it refuses the Mac descripti
 
 ## Build
 
-Rust 1.98.0, pinned in `build.yml`. Linux runs format, lint and logic tests; `windows-11-arm` runs
-the tests, including encrypted storage, and builds the app.
+Rust 1.98.0, pinned in `build.yml`. Linux runs format, lint and logic tests; `windows-11-arm` lints the
+window code in one job and, in another, runs the tests (including encrypted storage) and builds.
+`python app/ui/icon.py` redraws the icon files.

@@ -142,12 +142,16 @@ impl Worker {
 
     fn look(&mut self) {
         let seen = self.runtime.block_on(phone::presence());
+        // Sent every time: the days left change by themselves, and a command in a terminal may have
+        // added an app.
+        let memory = self.memory(|memory| memory.clone());
         let mut before = seen;
-        // Sent every time, so the days left stay right while nothing else happens.
-        self.host
-            .change(|state| before = std::mem::replace(&mut state.phone, seen));
+        self.host.change(|state| {
+            before = std::mem::replace(&mut state.phone, seen);
+            state.apps = memory.apps.clone();
+        });
 
-        let due = self.memory(|memory| memory.due(now()));
+        let due = memory.due(now());
         if due.is_empty() {
             if self.failed.take().is_some() {
                 self.host.change(|state| state.problem = None);

@@ -4,15 +4,21 @@ Akshat's own Windows ARM64 app for installing personal IPAs, including HealthKit
 Apple ID. It is built on Impactor's code and is meant to replace Impactor and Sideloadly.
 
 **Status:** Steps 1 and 2 are done: Music App (Wi-Fi) and FlowState (cable) were updated in place and
-kept their data and Apple Health access. Next is step 3, renewal and a window, starting with mockups.
-Keep Impactor and Sideloadly in use until its gate passes.
+kept their data and Apple Health access. Step 3, the window and automatic renewal, is installed and keeps
+both apps renewed; Music App passed a renewal started by hand. The first automatic one is due
+2026-12-26. Keep Impactor and Sideloadly in use until the gate in `todo.md` passes.
 
 ## Files
 
 - `todo.md` — read before planning work: the steps, their gates and open questions.
 - `setup.md` — read before building, running or changing CI: commands, data locations, sources.
-- `app/` — our code; `build.rs` stops Windows asking for administrator rights. `main.rs` is the install flow, `plan.rs` the tested decisions, `phone.rs` the
-  iPhone, `apple.rs` sign-in and certificates, `store.rs` encrypted storage.
+- `app/` — our code; `build.rs` stops Windows asking for administrator rights. In `app/src/`:
+  `install.rs` is the one install flow, `plan.rs` and `renew.rs` the tested decisions, `phone.rs` the
+  iPhone, `apple.rs` sign-in and certificates, `store.rs` encrypted storage, `host.rs` how the flow
+  asks a person, `main.rs` the commands. `worker.rs` renews in the background, `view.rs` is what it
+  and the window exchange, `window.rs` the window, tray icon and alerts
+  (`bin/ipa-installer-app.rs` starts it). `app/ui/` holds the page and the icon with its script.
+- `install.ps1` — installs or removes the window on this PC; ships with each build.
 - `mockups/` — [its CLAUDE.md](mockups/CLAUDE.md); read before building any screen.
 - `engine/` — code copied from Impactor; `engine/README.md` records the source and every change.
 - `.github/workflows/build.yml` — tests and the Windows ARM64 build.
