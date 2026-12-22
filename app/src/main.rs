@@ -21,7 +21,7 @@ const HELP: &str = "\
 IPA Installer: installs an IPA on your iPhone with your own Apple ID.
 
   ipa-installer [file.ipa]        install (asks for the file when none is given)
-  ipa-installer check             test the iPhone connection and the identity server
+  ipa-installer check             test the iPhone connection and the way to Apple, no sign-in
   ipa-installer test-sign <ipa>   unpack and sign a throwaway copy; no Apple ID, no iPhone
   ipa-installer sign-out          forget the saved Apple sign-in on this PC";
 
@@ -194,17 +194,8 @@ async fn check() -> Result<()> {
             Err(error) => println!("  {}: {error:#}", phone.name),
         }
     }
-    println!("Mac identity server");
-    let server = "https://mac-ani.jkcoxson.com";
-    println!(
-        "  {server} {}",
-        if apple::is_up(server).await {
-            "is working."
-        } else {
-            "is not answering."
-        }
-    );
-    Ok(())
+    println!("Apple sign-in (no account used)");
+    apple::check_sign_in(&Store::open()?).await
 }
 
 /// Runs the unpack, rename and sign steps on a temporary copy, without an identity.

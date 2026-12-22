@@ -62,7 +62,7 @@ jobs:
           New-Item -ItemType Directory -Force dist | Out-Null
           Copy-Item target/release/ipa-installer.exe dist/
           $hash = (Get-FileHash dist/ipa-installer.exe -Algorithm SHA256).Hash.ToLower()
-          "$hash  ipa-installer.exe" | Out-File dist/SHA256SUMS -Encoding ascii
+          "$hash  ipa-installer.exe`n" | Out-File dist/SHA256SUMS -Encoding ascii -NoNewline
           Get-Content dist/SHA256SUMS
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:

@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
 use dialoguer::{Confirm, Input, Password, Select};
+use plume_core::auth::anisette_data::AnisetteData;
 use plume_core::auth::{Account, TwoFactorAction, TwoFactorMethod, TwoFactorRequest};
 use plume_core::developer::DeveloperSession;
 use plume_core::{AnisetteConfiguration, CertificateIdentity, Error};
@@ -191,6 +192,29 @@ pub async fn is_up(server: &str) -> bool {
     };
     ask.await
         .is_ok_and(|info| !info.client_info.is_empty() && !info.user_agent.is_empty())
+}
+
+/// Goes as far as Apple allows without an account: reaches the sign-in server and gets a working
+/// Mac identity, the same one a later sign-in reuses.
+pub async fn check_sign_in(store: &Store) -> Result<()> {
+    let server = store
+        .account()?
+        .map_or(IDENTITY_SERVERS[0].to_string(), |a| a.identity_server);
+    if !is_up(&server).await {
+        bail!("{server} is not answering");
+    }
+    println!("  {server} is working.");
+    plume_core::client()?
+        .get("https://gsa.apple.com/grandslam/GsService2/lookup")
+        .send()
+        .await
+        .context("Could not make a secure connection to Apple")?;
+    println!("  Secure connection to Apple's sign-in server works.");
+    AnisetteData::new(identity(store, &server)?)
+        .await
+        .context("Could not get a Mac identity")?;
+    println!("  Mac identity works.");
+    Ok(())
 }
 
 /// Finds or makes the signing certificate. Nothing here can revoke one: the engine has no code
