@@ -22,7 +22,8 @@ Copied from [Impactor](https://github.com/claration/Impactor) v2.7.3, commit
   description replaces the server's, because Apple refuses `macOS;` with HTTP 503. Setting up an
   identity has time limits and retries, and problems return errors instead of panicking.
 - `plume_core`: Apple requests time out after 60 seconds.
-- `plume_utils`: dropped the unused `plume_store` dependency.
+- `plume_utils`: dropped the unused `plume_store` dependency. `Device` can also be reached at its Wi-Fi
+  address (`Direct`), and installing an app or its permission file works either way.
 - `apple-codesign-0.29.0`: removed docs, tests, test certificates and the command-line program, so
   its own unit tests no longer build.
 - `zip` raised from 8.6 to 9 for security fixes in unpacking. `apple-codesign` still pulls `zip` 2,

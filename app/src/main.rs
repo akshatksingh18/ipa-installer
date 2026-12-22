@@ -113,11 +113,22 @@ async fn check() -> Result<()> {
     println!("iPhone");
     let phones = phone::connected().await?;
     if phones.is_empty() {
-        println!("  Apple's device service works, but no iPhone is connected.");
+        println!("  No iPhone found by cable or Wi-Fi.");
     }
     for phone in &phones {
         if let Err(error) = describe(phone).await {
             println!("  {}: {error:#}", phone.name);
+        }
+    }
+    println!("Wi-Fi without Apple's device service");
+    let direct = phone::on_wifi().await;
+    if direct.is_empty() {
+        println!("  No trusted iPhone answered.");
+    }
+    for phone in &direct {
+        match phone::installed_apps(phone).await {
+            Ok(apps) => println!("  {} answers, with {} apps.", phone.name, apps.len()),
+            Err(error) => println!("  {}: {error:#}", phone.name),
         }
     }
     println!("Apple sign-in (no account used)");

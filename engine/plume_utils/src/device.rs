@@ -1,11 +1,13 @@
 use std::fmt;
+use std::net::IpAddr;
 use std::path::{Component, Path, PathBuf};
 
 use idevice::core_device_proxy::CoreDeviceProxy;
 use idevice::installation_proxy::InstallationProxyClient;
 use idevice::lockdown::LockdownClient;
 use idevice::misagent::MisagentClient;
-use idevice::provider::UsbmuxdProvider;
+use idevice::pairing_file::PairingFile;
+use idevice::provider::{IdeviceProvider, TcpProvider, UsbmuxdProvider};
 use idevice::remote_pairing::{RemotePairingClient, RpPairingFile};
 use idevice::rsd::RsdHandshake;
 use idevice::usbmuxd::{Connection, UsbmuxdAddr, UsbmuxdDevice};
@@ -35,12 +37,46 @@ macro_rules! get_dict_string {
     };
 }
 
+/// A device reached at its Wi-Fi address instead of through Apple's device service.
+#[derive(Clone)]
+pub struct Direct {
+    address: IpAddr,
+    pairing: PairingFile,
+}
+
+impl Direct {
+    pub fn new(address: IpAddr, pairing: PairingFile) -> Self {
+        Direct { address, pairing }
+    }
+
+    pub fn pairing(&self) -> &PairingFile {
+        &self.pairing
+    }
+
+    pub fn provider(&self, label: &str) -> TcpProvider {
+        TcpProvider {
+            addr: self.address,
+            scope_id: None,
+            pairing_file: self.pairing.clone(),
+            label: label.to_string(),
+        }
+    }
+}
+
+// The pairing record holds private keys, so it is never printed.
+impl fmt::Debug for Direct {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Direct").finish_non_exhaustive()
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Device {
     pub name: String,
     pub udid: String,
     pub device_id: u32,
     pub usbmuxd_device: Option<UsbmuxdDevice>,
+    pub direct: Option<Direct>,
     // On x86_64 macs, `is_mac` variable should never be true
     // since its only true if the device is added manually.
     pub is_mac: bool,
@@ -57,7 +93,21 @@ impl Device {
             udid: usbmuxd_device.udid.clone(),
             device_id: usbmuxd_device.device_id.clone(),
             usbmuxd_device: Some(usbmuxd_device),
+            direct: None,
             is_mac: false,
+        }
+    }
+
+    /// The way to reach this device: its Wi-Fi address if set, or Apple's device service.
+    pub fn provider(&self, label: &str) -> Result<Box<dyn IdeviceProvider>, Error> {
+        if let Some(direct) = &self.direct {
+            return Ok(Box::new(direct.provider(label)));
+        }
+        match &self.usbmuxd_device {
+            Some(device) => Ok(Box::new(
+                device.to_provider(UsbmuxdAddr::from_env_var().unwrap_or_default(), label),
+            )),
+            None => Err(Error::Other("Device is not connected".to_string())),
         }
     }
 
@@ -122,16 +172,9 @@ impl Device {
     }
 
     pub async fn install_profile(&self, profile: &MobileProvision) -> Result<(), Error> {
-        if self.usbmuxd_device.is_none() {
-            return Err(Error::Other("Device is not connected via USB".to_string()));
-        }
+        let provider = self.provider(INSTALLATION_LABEL)?;
 
-        let provider = self.usbmuxd_device.clone().unwrap().to_provider(
-            UsbmuxdAddr::from_env_var().unwrap_or_default(),
-            INSTALLATION_LABEL,
-        );
-
-        let mut mc = MisagentClient::connect(&provider).await?;
+        let mut mc = MisagentClient::connect(&*provider).await?;
         mc.install(profile.data.clone()).await?;
 
         Ok(())
@@ -333,14 +376,7 @@ impl Device {
         F: FnMut(i32) -> Fut + Send + Clone + 'static,
         Fut: std::future::Future<Output = ()> + Send,
     {
-        if self.usbmuxd_device.is_none() {
-            return Err(Error::Other("Device is not connected via USB".to_string()));
-        }
-
-        let provider = self.usbmuxd_device.clone().unwrap().to_provider(
-            UsbmuxdAddr::from_env_var().unwrap_or_default(),
-            INSTALLATION_LABEL,
-        );
+        let provider = self.provider(INSTALLATION_LABEL)?;
 
         let callback = move |(progress, _): (u64, ())| {
             let mut cb = progress_callback.clone();
@@ -351,7 +387,7 @@ impl Device {
 
         let state = ();
 
-        installation::install_package_with_callback(&provider, app_path, None, callback, state)
+        installation::install_package_with_callback(&*provider, app_path, None, callback, state)
             .await?;
 
         Ok(())
@@ -381,6 +417,7 @@ impl fmt::Display for Device {
                     Connection::Network(_) => "WiFi",
                     Connection::Unknown(_) => "Unknown",
                 },
+                None if self.direct.is_some() => "WiFi",
                 None => "LOCAL",
             },
             self.name

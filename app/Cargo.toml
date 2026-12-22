@@ -17,6 +17,7 @@ serde_json.workspace = true
 anyhow = "1.0"
 rustls = { workspace = true, features = ["aws-lc-rs"] }
 dialoguer = "0.12"
+socket2 = "0.6"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [

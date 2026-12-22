@@ -3,35 +3,75 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use idevice::IdeviceService;
 use idevice::amfi::AmfiClient;
 use idevice::installation_proxy::InstallationProxyClient;
 use idevice::misagent::MisagentClient;
-use idevice::usbmuxd::{Connection, UsbmuxdAddr, UsbmuxdConnection};
+use idevice::usbmuxd::{Connection, UsbmuxdConnection, UsbmuxdDevice};
 use plume_core::MobileProvision;
 use plume_utils::Device;
 
-use crate::apple;
 use crate::plan::InstalledApp;
+use crate::{apple, direct};
 
 const LABEL: &str = "ipa-installer";
+const ANSWER: Duration = Duration::from_secs(15);
 
-/// Connected iPhones, one entry each, preferring the cable over Wi-Fi.
+/// Connected iPhones, one entry each, preferring the cable over Wi-Fi. When Apple's device service
+/// has none that answers, looks for a trusted one on the Wi-Fi itself.
 pub async fn connected() -> Result<Vec<Device>> {
-    let mut usbmuxd = UsbmuxdConnection::default().await.context(
-        "Could not reach Apple's device service. Open the Apple Devices app, then try again",
-    )?;
-    let mut found = usbmuxd.get_devices().await?;
-    found.sort_by_key(|d| !matches!(d.connection_type, Connection::Usb));
-
-    let mut phones: Vec<Device> = Vec::new();
-    for device in found {
-        if phones.iter().all(|p| p.udid != device.udid) {
-            phones.push(Device::new(device).await);
+    let listed = listed().await;
+    let mut answering: Vec<Device> = Vec::new();
+    let mut silent: Vec<Device> = Vec::new();
+    for device in listed.as_deref().unwrap_or_default() {
+        if answering.iter().any(|p| p.udid == device.udid) {
+            continue;
+        }
+        let phone = tokio::time::timeout(ANSWER, Device::new(device.clone())).await;
+        match phone {
+            Ok(phone) if !phone.name.is_empty() => answering.push(phone),
+            Ok(phone) => silent.push(phone),
+            Err(_) => {}
         }
     }
-    Ok(phones)
+    if answering.is_empty() {
+        answering = on_wifi().await;
+    }
+    if !answering.is_empty() {
+        return Ok(answering);
+    }
+    listed?;
+    // Kept so the next step can say why, such as a missing tap on Trust.
+    silent.dedup_by(|a, b| a.udid == b.udid);
+    Ok(silent)
+}
+
+/// Trusted iPhones reached without Apple's device service.
+pub async fn on_wifi() -> Vec<Device> {
+    let mut phones = Vec::new();
+    for (trusted, address) in direct::search().await {
+        if let Ok(phone) = direct::connect(trusted, address).await {
+            phones.push(phone);
+        }
+    }
+    phones
+}
+
+/// What Apple's device service lists, cable first.
+async fn listed() -> Result<Vec<UsbmuxdDevice>> {
+    let ask = async {
+        let mut usbmuxd = UsbmuxdConnection::default().await?;
+        usbmuxd.get_devices().await
+    };
+    let mut found = tokio::time::timeout(ANSWER, ask)
+        .await
+        .context("Apple's device service did not answer. Restart the Apple Devices app")?
+        .context(
+            "Could not reach Apple's device service. Open the Apple Devices app, then try again",
+        )?;
+    found.sort_by_key(|d| !matches!(d.connection_type, Connection::Usb));
+    Ok(found)
 }
 
 pub fn is_on_cable(phone: &Device) -> bool {
@@ -42,11 +82,8 @@ pub fn is_on_cable(phone: &Device) -> bool {
 }
 
 pub async fn installed_apps(phone: &Device) -> Result<Vec<InstalledApp>> {
-    let Some(device) = &phone.usbmuxd_device else {
-        bail!("The iPhone is no longer connected");
-    };
-    let provider = device.to_provider(UsbmuxdAddr::default(), LABEL);
-    let mut proxy = InstallationProxyClient::connect(&provider)
+    let provider = phone.provider(LABEL)?;
+    let mut proxy = InstallationProxyClient::connect(&*provider)
         .await
         .context("Could not open the iPhone. Unlock it and tap Trust if it asks")?;
     let apps = proxy.get_apps(Some("User"), None).await?;
@@ -80,43 +117,33 @@ pub async fn installed_apps(phone: &Device) -> Result<Vec<InstalledApp>> {
 
 /// Whether Developer Mode is on, or `None` when the phone will not say.
 pub async fn developer_mode(phone: &Device) -> Option<bool> {
-    let provider = phone
-        .usbmuxd_device
-        .as_ref()?
-        .to_provider(UsbmuxdAddr::default(), LABEL);
-    let mut amfi = AmfiClient::connect(&provider).await.ok()?;
+    let provider = phone.provider(LABEL).ok()?;
+    let mut amfi = AmfiClient::connect(&*provider).await.ok()?;
     amfi.get_developer_mode_status().await.ok()
 }
 
-/// How an iPhone is connected, without waking it: "cable", "wifi" or "none".
+/// How an iPhone is connected, without opening it: "cable", "wifi" or "none".
 pub async fn presence() -> &'static str {
-    let look = async {
-        let mut usbmuxd = UsbmuxdConnection::default().await.ok()?;
-        let found = usbmuxd.get_devices().await.ok()?;
-        let cable = found
-            .iter()
-            .any(|d| matches!(d.connection_type, Connection::Usb));
-        match (found.is_empty(), cable) {
-            (true, _) => None,
-            (_, true) => Some("cable"),
-            _ => Some("wifi"),
-        }
-    };
-    tokio::time::timeout(Duration::from_secs(10), look)
-        .await
-        .ok()
-        .flatten()
-        .unwrap_or("none")
+    let listed = listed().await.unwrap_or_default();
+    if listed
+        .iter()
+        .any(|d| matches!(d.connection_type, Connection::Usb))
+    {
+        "cable"
+    } else if !listed.is_empty() || !direct::search().await.is_empty() {
+        "wifi"
+    } else {
+        "none"
+    }
 }
 
 /// When each sideloaded app stops opening, by app ID, read from the permission files on the iPhone.
 pub async fn expiries(phone: &Device) -> Result<HashMap<String, i64>> {
-    let provider = phone
-        .usbmuxd_device
-        .as_ref()
-        .context("The iPhone is no longer connected")?
-        .to_provider(UsbmuxdAddr::default(), LABEL);
-    let profiles = MisagentClient::connect(&provider).await?.copy_all().await?;
+    let provider = phone.provider(LABEL)?;
+    let profiles = MisagentClient::connect(&*provider)
+        .await?
+        .copy_all()
+        .await?;
 
     let mut expiries = HashMap::new();
     for profile in profiles {
