@@ -31,6 +31,11 @@ fn main() {
         eprintln!("\nUnexpected problem: {info}");
     }));
 
+    // The engine brings in two TLS backends, and rustls refuses to choose between them.
+    rustls::crypto::ring::default_provider()
+        .install_default()
+        .ok();
+
     let args: Vec<String> = std::env::args().skip(1).collect();
     let runtime = tokio::runtime::Runtime::new().expect("could not start");
     let result = std::panic::catch_unwind(AssertUnwindSafe(|| runtime.block_on(run(&args))))
