@@ -2,12 +2,15 @@
 //! Windows user on this PC can read it.
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
+use crate::renew::Memory;
+
 const ACCOUNT: &str = "account.bin";
+const MEMORY: &str = "renewal.bin";
 
 /// A signed-in Apple account. Holds Apple's session token, never the password.
 #[derive(Serialize, Deserialize, Clone)]
@@ -75,6 +78,59 @@ impl Store {
 
     pub fn save_signing_key(&self, team_id: &str, key_pem: &str) -> Result<()> {
         self.write(&key_file(team_id), &key_pem)
+    }
+
+    pub fn memory(&self) -> Result<Memory> {
+        Ok(self.read(MEMORY)?.unwrap_or_default())
+    }
+
+    pub fn save_memory(&self, memory: &Memory) -> Result<()> {
+        self.write(MEMORY, memory)
+    }
+
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    /// Where the last installed IPA of each app is kept, because renewing needs it again.
+    pub fn ipa_dir(&self) -> Result<PathBuf> {
+        let dir = self.dir.join("ipas");
+        fs::create_dir_all(&dir)?;
+        Ok(dir)
+    }
+
+    pub fn ipa(&self, source_id: &str) -> Result<PathBuf> {
+        let name: String = source_id
+            .chars()
+            .map(|c| match c {
+                'a'..='z' | 'A'..='Z' | '0'..='9' | '.' | '-' => c,
+                _ => '_',
+            })
+            .collect();
+        Ok(self.ipa_dir()?.join(format!("{name}.ipa")))
+    }
+
+    pub fn save_ipa(&self, source_id: &str, from: &Path) -> Result<()> {
+        let to = self.ipa(source_id)?;
+        if from.canonicalize().ok() == to.canonicalize().ok() {
+            return Ok(());
+        }
+        let temp = to.with_extension("new");
+        fs::copy(from, &temp).with_context(|| format!("Could not copy {}", from.display()))?;
+        fs::rename(&temp, &to)?;
+        Ok(())
+    }
+
+    /// Lets only one window or command work with Apple and the iPhone at a time.
+    pub fn lock(&self) -> Result<fs::File> {
+        let file = fs::File::create(self.dir.join("lock"))?;
+        match file.try_lock() {
+            Ok(()) => Ok(file),
+            Err(fs::TryLockError::WouldBlock) => {
+                bail!("IPA Installer is already working on something. Try again when it is done")
+            }
+            Err(fs::TryLockError::Error(error)) => Err(error.into()),
+        }
     }
 
     fn read<T: DeserializeOwned>(&self, name: &str) -> Result<Option<T>> {
@@ -209,6 +265,17 @@ mod tests {
             "secret-key"
         );
         assert!(store.signing_key("OTHERTEAM1").unwrap().is_none());
+
+        assert!(store.memory().unwrap().apps.is_empty());
+        let mut memory = store.memory().unwrap();
+        memory.last_alert = Some(5);
+        store.save_memory(&memory).unwrap();
+        assert_eq!(store.memory().unwrap(), memory);
+
+        let lock = store.lock().unwrap();
+        assert!(store.lock().is_err());
+        drop(lock);
+        assert!(store.lock().is_ok());
 
         assert!(store.forget_account().unwrap());
         assert!(store.account().unwrap().is_none());

@@ -1,0 +1,264 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Installs your own iPhone apps and keeps them renewed.">
+<title>IPA Installer</title>
+<style>
+/* Hallmark · v2.0.0 · shape: app screen · genre: modern-minimal · theme: custom (plain Windows look, by the owner's standing preference) · signature: the renewal calendar · scope: app
+ * critique: one accent for actions and state; the calendar shows the gap between renewal and expiry */
+:root {
+  color-scheme: light dark;
+  --font: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --page: oklch(94% 0.004 230); --surface: oklch(99% 0.002 230); --soft: oklch(95.5% 0.005 230);
+  --line: oklch(86% 0.008 230); --edge: oklch(60% 0.012 230);
+  --ink: oklch(24% 0.012 230); --quiet: oklch(45% 0.014 230);
+  --accent: oklch(47% 0.09 210); --on-accent: oklch(99% 0.002 230); --accent-soft: oklch(84% 0.05 210);
+  --warn: oklch(47% 0.11 60); --warn-soft: oklch(94% 0.04 80);
+  --bad: oklch(48% 0.16 27); --bad-soft: oklch(94% 0.03 27);
+  --r: 6px; --r-lg: 10px;
+}
+@media (prefers-color-scheme: dark) { :root {
+  --page: oklch(17% 0.006 230); --surface: oklch(23% 0.008 230); --soft: oklch(28% 0.009 230);
+  --line: oklch(36% 0.01 230); --edge: oklch(62% 0.012 230);
+  --ink: oklch(95% 0.004 230); --quiet: oklch(77% 0.01 230);
+  --accent: oklch(77% 0.09 210); --on-accent: oklch(20% 0.02 210); --accent-soft: oklch(44% 0.06 210);
+  --warn: oklch(82% 0.11 75); --warn-soft: oklch(32% 0.04 75);
+  --bad: oklch(77% 0.12 27); --bad-soft: oklch(32% 0.06 27);
+} }
+* { box-sizing: border-box; }
+html, body { margin: 0; overflow-x: clip; } [hidden] { display: none !important; }
+body { background: var(--page); color: var(--ink); font: 1rem/1.5 var(--font); }
+h1, h2, h3, p, ul, dl, dd, fieldset { margin: 0; padding: 0; }
+h1, h2, h3 { font-weight: 600; line-height: 1.25; overflow-wrap: break-word; min-width: 0; text-wrap: balance; }
+h2 { font-size: 1.375rem; } h3 { font-size: 1rem; }
+.small { font-size: .875rem; } .quiet { color: var(--quiet); }
+
+/* App */
+.app { min-height: 100vh; display: grid; grid-template-rows: auto 1fr auto; background: var(--surface); }
+.bar { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: .6rem 1.25rem; border-bottom: 1px solid var(--line); }
+.bar nav { display: flex; gap: 1.25rem; }
+.bar nav button { border: 0; background: none; padding: .4rem 0; border-radius: 0; border-bottom: 2px solid transparent; color: var(--quiet); }
+.bar nav button:hover { color: var(--ink); background: none; } .bar nav button[aria-current] { color: var(--ink); border-color: var(--accent); }
+a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.body { padding: 1.5rem 1.25rem; display: grid; gap: 1.5rem; }
+.main-body { min-height: 24rem; align-content: start; }
+.head { display: flex; flex-wrap: wrap; gap: 1rem; justify-content: space-between; align-items: center; }
+.head > div { flex: 1 1 20rem; min-width: 0; } .head p { color: var(--quiet); max-width: 58ch; margin-top: .25rem; }
+.head.warn, .head.bad { padding: 1rem; border-radius: var(--r); } .head.warn { background: var(--warn-soft); } .head.bad { background: var(--bad-soft); }
+.head.warn p, .head.bad p { color: var(--ink); }
+button { font: inherit; min-height: 2.5rem; padding: .4rem 1rem; border-radius: var(--r); border: 1px solid var(--edge); background: var(--surface); color: var(--ink); cursor: pointer; white-space: nowrap; }
+button:hover { background: var(--soft); } button:active { transform: translateY(1px); }
+button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); } button.primary:hover { text-decoration: underline; }
+button:disabled, button:disabled:hover { background: var(--soft); color: var(--quiet); border-color: var(--line); cursor: not-allowed; }
+.actions { display: flex; flex-wrap: wrap; gap: .6rem; }
+.foot { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .75rem; padding: .75rem 1.25rem; border-top: 1px solid var(--line); }
+.rows { list-style: none; }
+.meter { height: 8px; border-radius: 4px; background: var(--soft); overflow: hidden; } .meter i { display: block; height: 100%; background: var(--accent); }
+.meter.warn i { background: var(--warn); } .meter.bad i { background: var(--bad); }
+.t-warn { color: var(--warn); } .t-bad { color: var(--bad); }
+
+/* Renewal calendar */
+.cal { display: grid; grid-template-columns: 7.5rem repeat(9, minmax(0, 1fr)); row-gap: .5rem; font-variant-numeric: tabular-nums; }
+.cal .day { text-align: center; font-size: .875rem; color: var(--quiet); padding-block: .3rem; line-height: 1.3; }
+.cal .today { color: var(--ink); font-weight: 600; background: var(--soft); border-radius: var(--r); }
+.cal .name { align-self: center; line-height: 1.3; }
+.track { grid-column: 2 / -1; display: grid; grid-template-columns: subgrid; height: 3rem; border-top: 1px solid var(--line); align-items: center; }
+.track > * { grid-row: 1; }
+.span { height: 1.75rem; border-radius: var(--r); background: var(--accent-soft); } .span.warn { background: var(--warn-soft); border: 1px solid var(--warn); } .span.bad { background: var(--bad-soft); border: 1px solid var(--bad); }
+.mark { justify-self: center; font-size: .875rem; font-weight: 600; background: var(--accent); color: var(--on-accent); border-radius: 4px; padding: .1rem .3rem; }
+.key { display: flex; flex-wrap: wrap; gap: .4rem 1.25rem; font-size: .875rem; color: var(--quiet); align-items: center; }
+.key b { display: inline-block; width: 1.5rem; height: .8rem; border-radius: 3px; vertical-align: -1px; margin-right: .4rem; background: var(--accent-soft); } .key b.m { background: var(--accent); }
+
+
+.steps { list-style: none; display: grid; gap: .5rem; } .steps li { display: flex; justify-content: space-between; gap: 1rem; border-top: 1px solid var(--line); padding-top: .5rem; }
+.pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.25rem; align-items: start; }
+.facts { display: grid; grid-template-columns: 9rem minmax(0, 1fr); gap: .5rem 1rem; } .facts dt { color: var(--quiet); }
+.field { display: grid; gap: .3rem; max-width: 22rem; } .field input, select { font: inherit; height: 2.5rem; padding-inline: .7rem; border: 1px solid var(--edge); border-radius: var(--r); background: var(--surface); color: var(--ink); max-width: 100%; }
+.set { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .5rem 1.5rem; padding-block: .9rem; border-top: 1px solid var(--line); } .set > div { flex: 1 1 18rem; }
+@media (max-width: 44rem) {
+  .pair { grid-template-columns: minmax(0, 1fr); }
+  .cal { grid-template-columns: repeat(9, minmax(0, 1fr)); } .cal .name { grid-column: 1 / -1; } .cal .corner { display: none; } .track { grid-column: 1 / -1; }
+  .mark { font-size: .75rem; }
+}
+
+.banner { display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding: .75rem 1rem; border-radius: var(--r); background: var(--soft); overflow-wrap: anywhere; } .banner.bad { background: var(--bad-soft); }
+.meter i { transform-origin: left; width: 100%; }
+.view { display: grid; gap: 1.5rem; }
+.stack { display: grid; gap: 1.25rem; align-content: start; justify-items: start; } .stack > p { max-width: 60ch; }
+.warnings { list-style: none; display: grid; gap: .5rem; } .warnings li { background: var(--warn-soft); padding: .75rem 1rem; border-radius: var(--r); }
+body.drop .app { outline: 3px solid var(--accent); outline-offset: -3px; }
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="bar"><nav aria-label="Pages"><button data-page="apps">Apps</button><button data-page="settings">Settings</button></nav><span class="small quiet" id="phone"></span></header>
+  <main class="body main-body"><div id="banner" role="status" hidden></div><div id="view" class="view"></div></main>
+  <footer class="foot" id="foot" hidden></footer>
+</div>
+<script>
+// Draws the state that view.rs describes. The app calls render(state) after each change.
+let S = null, page = 'apps', forgetting = null;
+const DAY = 86400;
+const send = message => window.ipc.postMessage(JSON.stringify(message));
+const esc = text => String(text).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+const drawn = {};
+/** Replaces a part only when it changed, so typing and focus survive progress updates. */
+function put(id, html) {
+  if (drawn[id] === html) return;
+  drawn[id] = html;
+  const part = document.getElementById(id);
+  part.innerHTML = html;
+  part.hidden = !html;
+}
+
+const now = () => Date.now() / 1000;
+const midnight = seconds => new Date(seconds * 1000).setHours(0, 0, 0, 0);
+const dayIndex = (seconds, from) => Math.round((midnight(seconds) - from) / DAY / 1000);
+const daysLeft = expires => expires <= now() ? 0 : Math.ceil((expires - now()) / DAY);
+const leftText = n => n === 0 ? 'Expired' : n === 1 ? '1 day left' : `${n} days left`;
+const weekday = seconds => new Date(seconds * 1000).toLocaleDateString('en-US', { weekday: 'long' });
+const fullDay = seconds => new Date(seconds * 1000).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
+const names = apps => apps.length < 2 ? apps.map(a => a.name).join() : apps.slice(0, -1).map(a => a.name).join(', ') + ' and ' + apps.at(-1).name;
+const allApps = n => n === 1 ? S.apps[0].name : n === 2 ? 'Both apps' : `All ${n} apps`;
+
+function head(title, text, button, action, tone = '') {
+  return `<div class="head ${tone}"><div><h2>${esc(title)}</h2><p>${esc(text)}</p></div>${button ? `<button class="primary" data-do="${action}">${button}</button>` : ''}</div>`;
+}
+
+function status() {
+  const soonest = Math.min(...S.apps.map(a => a.expires)), dead = S.apps.filter(a => daysLeft(a.expires) === 0);
+  const until = dead.length ? '' : ` Your ${S.apps.length === 1 ? 'app still works' : 'apps still work'} until ${weekday(soonest)}.`;
+  const tone = dead.length ? 'bad' : 'warn';
+  if (!S.account || S.problem?.kind === 'signin') return head('Apple needs you to sign in', `Renewal is paused until you do.${until}`, 'Sign in', 'page-signin', tone);
+  if (S.problem?.kind === 'phone') return head('Your iPhone can’t be found', `It keeps trying by itself. Unlock it on this Wi-Fi, or plug it in.${until}`, 'Try now', 'retry', tone);
+  if (S.problem) return head('Renewal isn’t working yet', `${S.problem.text}. It will try again by itself.${until}`.replace('..', '.'), 'Try now', 'retry', tone);
+  if (dead.length) return head(`${names(dead)} ${dead.length === 1 ? 'has' : 'have'} expired`, 'Renew to open again. Don’t delete it: its data is still on your iPhone.', 'Renew now', 'renew', 'bad');
+  const next = soonest - S.lead_days * DAY;
+  const when = next <= now() ? 'Renewing shortly.' : `Next renewal: ${fullDay(next)}.`;
+  return head(`${allApps(S.apps.length)} ${S.apps.length === 1 ? 'is' : 'are'} up to date`, `${when} Nothing for you to do.`);
+}
+
+function calendar() {
+  const start = new Date(); start.setHours(0, 0, 0, 0); start.setDate(start.getDate() - 1);
+  const days = Array.from({ length: 9 }, (_, i) => { const d = new Date(start); d.setDate(d.getDate() + i); return d; });
+  const titles = days.map((d, i) => `<span class="day ${i === 1 ? 'today' : ''}">${d.toLocaleDateString('en-US', { weekday: 'short' })}<br>${d.getDate()}</span>`).join('');
+  const rows = S.apps.map(a => {
+    const n = daysLeft(a.expires), tone = n === 0 ? 'bad' : n < 3 ? 'warn' : '';
+    const end = Math.min(9, dayIndex(a.expires, start) + 1), renew = dayIndex(a.expires - S.lead_days * DAY, start);
+    const mark = !S.problem && S.account && renew > 0 && renew < 9 ? `<span class="mark" style="grid-column:${renew + 1}">Renew</span>` : '';
+    return `<div class="name">${esc(a.name)}<br><span class="small ${tone ? `t-${tone}` : 'quiet'}">${leftText(n)}</span></div>
+      <div class="track">${end > 0 ? `<span class="span ${tone}" style="grid-column:1 / ${end + 1}"></span>` : ''}${mark}</div>`;
+  }).join('');
+  return `<div><div class="cal"><span class="corner"></span>${titles}${rows}</div><p class="key" style="margin-top:.9rem"><span><b></b>App works</span><span><b class="m"></b>Renews by itself</span></p></div>`;
+}
+
+const STEPS = [['phone', 'Find the iPhone'], ['apple', 'Check with Apple'], ['sign', 'Sign the app'], ['send', 'Send to iPhone'], ['confirm', 'Confirm on iPhone']];
+function steps() {
+  const at = STEPS.findIndex(([key]) => key === S.busy.step);
+  return `<ul class="steps">${STEPS.map(([, label], i) => `<li class="${i > at ? 'quiet' : ''}"><span>${label}</span><span>${i < at ? 'Done' : i > at ? '' : S.busy.step === 'send' ? `${S.busy.percent}%` : 'Now'}</span></li>`).join('')}</ul>`;
+}
+
+function busy() {
+  if (page === 'signin') return `<div class="head"><div><h2>Signing in to Apple</h2><p>The first time can take a minute.</p></div></div>`;
+  if (!S.busy.title.startsWith('Renewing')) return `<div class="head"><div><h2>${esc(S.busy.title)}</h2><p>Keep the iPhone unlocked.</p></div></div>${steps()}`;
+  const at = STEPS.findIndex(([key]) => key === S.busy.step), share = S.busy.step === 'send' ? S.busy.percent / 100 : 0;
+  const done = Math.max(0, (at + share) / STEPS.length);
+  return `<div class="head"><div><h2>${esc(S.busy.title)}</h2><p>${at < 0 ? 'Starting' : STEPS[at][1]}. You can keep using your PC.</p></div></div>
+    <div class="meter" role="progressbar" aria-label="${esc(S.busy.title)}" aria-valuenow="${Math.round(done * 100)}" aria-valuemin="0" aria-valuemax="100"><i style="transform:scaleX(${done})"></i></div>${calendar()}`;
+}
+
+function ask() {
+  const a = S.ask, cancel = '<button data-answer="cancel">Cancel</button>';
+  if (a.kind === 'review') {
+    const r = a.review;
+    return `<h2>${r.now ? 'Update' : 'Install'} ${esc(r.name)}</h2>
+      <dl class="facts">${r.now ? `<dt>On iPhone</dt><dd>${esc(r.now)}</dd>` : ''}<dt>This file</dt><dd>${esc(r.new)}</dd><dt>App data</dt><dd>${r.now ? 'Kept, installed over the same app' : 'New app, starts empty'}</dd></dl>
+      ${r.warnings.length ? `<ul class="warnings">${r.warnings.map(w => `<li>${esc(w)}</li>`).join('')}</ul>` : ''}
+      <div class="actions"><button class="${r.warnings.length ? '' : 'primary'}" data-answer="yes">${r.now ? 'Update app' : 'Install app'}</button>${cancel}</div>`;
+  }
+  if (a.kind === 'confirm') return `<h2>One question</h2><p>${esc(a.question)}</p><div class="actions"><button data-answer="yes">Yes</button><button data-answer="no">No</button></div>`;
+  if (a.kind === 'choose') return `<h2>${esc(a.question)}</h2><div class="actions">${a.items.map((item, i) => `<button data-answer="pick" data-value="${i}">${esc(item)}</button>`).join('')}${cancel}</div>`;
+  return `<h2>Enter the code</h2><p class="quiet">${a.sms ? 'Apple sent it in a text message.' : 'Your iPhone or another Apple device is showing it.'}</p>
+    <form class="stack" data-form="code"><label class="field">6-digit code<input name="code" inputmode="numeric" pattern="[0-9 ]{6,7}" maxlength="7" autocomplete="off" required autofocus></label><div class="actions"><button class="primary">Continue</button>${cancel}</div></form>
+    ${a.phones.length ? `<div class="actions">${a.phones.map(p => `<button data-answer="sms" data-value="${p.id}">Text the number ending in ${esc(p.digits)}</button>`).join('')}</div>` : ''}`;
+}
+
+function signIn() {
+  return `<h2>Sign in to Apple</h2><form class="stack" data-form="signin">
+    <label class="field">Apple ID<input name="email" type="email" autocomplete="off" required value="${esc(S.account ?? '')}"></label>
+    <label class="field">Password<input name="password" type="password" autocomplete="off" required></label>
+    <div class="actions"><button class="primary">Sign in</button><button type="button" data-do="page-apps">Cancel</button></div></form>
+    <p class="small quiet">Your password goes only to Apple and is never saved. The sign-in is saved, encrypted, on this PC.</p>`;
+}
+
+function settings() {
+  const row = (title, text, control) => `<div class="set"><div><h3>${title}</h3><p class="small quiet">${text}</p></div>${control}</div>`;
+  const pick = (label, key, value, options) => `<select aria-label="${label}" data-key="${key}">${options.map(([v, text]) => `<option value="${v}" ${v === String(value) ? 'selected' : ''}>${text}</option>`).join('')}</select>`;
+  const s = S.settings, off = S.busy ? 'disabled' : '';
+  return `<div>${row('Renew apps', s.when === 'daily' ? 'Signs in to Apple every day, so apps usually have 6 to 7 days left.' : 'Leaves three days to keep trying if the iPhone is away.', pick('Renew apps', 'when', s.when, [['three', 'At 3 days left'], ['daily', 'Every day']]))}
+    ${row('Alerts', 'Problems always alert you.', pick('Alerts', 'alerts', s.alerts, [['needed', 'Only problems'], ['every', 'Problems and renewals']]))}
+    ${row('Icon by the clock', 'Renewal runs either way, whenever the PC is awake.', pick('Icon by the clock', 'tray', s.tray, [['true', 'Show'], ['false', 'Hide']]))}
+    ${row('Apple ID', S.account ? `${esc(S.account)}, signed in on this PC.` : 'Not signed in.', S.account ? `<button data-do="signout" ${off}>Sign out</button>` : '<button data-do="page-signin">Sign in</button>')}
+    ${S.apps.map(a => row(esc(a.name), forgetting === a.id ? 'It stays on your iPhone, but stops opening when it expires.' : `Version ${esc(a.version)} (build ${esc(a.build)}), renewed by this app.`, forgetting === a.id ? `<span class="actions"><button data-forget="${esc(a.id)}">Stop renewing</button><button data-do="keep">Keep</button></span>` : `<button data-ask-forget="${esc(a.id)}" ${off}>Stop renewing</button>`)).join('')}
+    ${row('Saved app files', 'The last IPA of each app is kept, because renewing needs it.', '<button data-do="folder">Open folder</button>')}
+    ${row('Quit', 'Closing the window keeps renewal running. Quitting stops it until you open the app again.', '<button data-do="quit">Quit</button>')}</div>`;
+}
+
+function render(state) {
+  if (state) S = state;
+  if (!S) return;
+  if (page === 'signin' && S.message?.ok) page = 'apps';
+  document.querySelectorAll('[data-page]').forEach(b => b.dataset.page === page ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
+  document.getElementById('phone').textContent = { cable: 'iPhone on cable', wifi: 'iPhone on Wi-Fi' }[S.phone] ?? 'iPhone not found';
+  put('banner', S.message ? `<div class="banner ${S.message.ok ? '' : 'bad'}"><p>${esc(S.message.text)}</p><button data-do="dismiss">OK</button></div>` : '');
+  const working = S.busy || S.ask, ready = page === 'apps' && !working;
+  let view;
+  if (page === 'settings') view = settings();
+  else if (S.ask) view = `<div class="stack">${ask()}</div>`;
+  else if (S.busy) view = busy();
+  else if (page === 'signin') view = `<div class="stack">${signIn()}</div>`;
+  else if (S.apps.length) view = status() + calendar();
+  else if (S.account) view = head('No apps yet', 'Choose an IPA to install it. Renewal starts by itself afterwards.', 'Choose IPA', 'choose');
+  else view = head('Sign in to start', 'Signing in once lets this app install and renew your own iPhone apps.', 'Sign in', 'page-signin');
+  put('view', view);
+  put('foot', ready && S.apps.length ? '<span class="small quiet">Drop an IPA here to install or update an app.</span><span class="actions"><button data-do="renew">Renew all now</button><button data-do="choose">Choose IPA</button></span>'
+    : page === 'apps' && S.busy?.next ? `<span class="small quiet">${esc(S.busy.next)} is next.</span>` : '');
+}
+
+document.addEventListener('click', event => {
+  const b = event.target.closest('button');
+  if (!b) return;
+  const d = b.dataset;
+  if (d.page) { page = d.page; forgetting = null; render(); }
+  else if (d.do?.startsWith('page-')) { page = d.do.slice(5); render(); }
+  else if (d.do === 'keep') { forgetting = null; render(); }
+  else if (d.do) send({ do: d.do });
+  else if (d.askForget) { forgetting = d.askForget; render(); }
+  else if (d.forget) { forgetting = null; send({ do: 'forget', id: d.forget }); }
+  else if (d.answer) {
+    if (d.answer === 'cancel' && page === 'signin') page = 'apps';
+    send({ do: 'answer', answer: d.value === undefined ? { kind: d.answer } : { kind: d.answer, value: Number(d.value) } });
+  }
+});
+document.addEventListener('submit', event => {
+  event.preventDefault();
+  const form = event.target, field = name => form.elements[name].value;
+  if (form.dataset.form === 'code') send({ do: 'answer', answer: { kind: 'code', value: field('code').replaceAll(' ', '') } });
+  else {
+    send({ do: 'signin', email: field('email').trim(), password: field('password') });
+    form.reset();
+  }
+});
+document.addEventListener('change', event => {
+  const key = event.target.dataset.key;
+  if (key) send({ do: 'set', change: { key, value: key === 'tray' ? event.target.value === 'true' : event.target.value } });
+});
+// Days pass while the window is open.
+setInterval(() => render(), 60000);
+send({ do: 'ready' });
+</script>
+</body>
+</html>

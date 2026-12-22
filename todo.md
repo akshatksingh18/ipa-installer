@@ -3,7 +3,7 @@
 1. **Prove the engine** — done: Music App updated over Wi-Fi and kept its data.
 2. **HealthKit** — done: FlowState installed over the existing copy; data and Health access survived.
 3. **Renewal** — renew in the background before the seven days end, with a clear alert on failure,
-   and a proper window (mockups first).
+   and a window. Decided: `mockups/window.html`, option A for all four.
    - The iPhone can drop off Wi-Fi while unlocked, so keep retrying and alert days before expiry.
    - Gate: FlowState and Music App each complete a real renewal. Only then retire Impactor and
      Sideloadly.

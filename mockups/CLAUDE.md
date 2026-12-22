@@ -3,7 +3,8 @@
 Full pages with sample data and switchable options that Akshat picks from before a screen is built.
 Open each file in a browser.
 
-**Status:** `window.html` awaits Akshat's picks.
+**Status:** `window.html` is decided: A for all four (calendar, renew at 3 days left, alerts only for
+problems, tray icon shown).
 
 ## Files
 

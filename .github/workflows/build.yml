@@ -37,6 +37,25 @@ jobs:
       - run: cargo clippy --locked -p ipa-installer --all-targets --no-deps -- -D warnings
       - run: cargo test --locked -p ipa-installer
 
+  windows-lint:
+    name: Lint (Windows)
+    runs-on: windows-11-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - shell: pwsh
+        run: rustup toolchain install $env:RUST_VERSION --profile minimal -c clippy; rustup default $env:RUST_VERSION
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: win-lint-${{ env.RUST_VERSION }}-${{ hashFiles('Cargo.lock') }}
+      - run: cargo clippy --locked -p ipa-installer --all-targets --no-deps -- -D warnings
+
   windows-arm64:
     name: Windows ARM64 app
     runs-on: windows-11-arm
@@ -60,9 +79,10 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
-          Copy-Item target/release/ipa-installer.exe dist/
-          $hash = (Get-FileHash dist/ipa-installer.exe -Algorithm SHA256).Hash.ToLower()
-          "$hash  ipa-installer.exe`n" | Out-File dist/SHA256SUMS -Encoding ascii -NoNewline
+          Copy-Item target/release/ipa-installer.exe, app/ui/icon.ico, install.ps1 dist/
+          Copy-Item target/release/ipa-installer-app.exe 'dist/IPA Installer.exe'
+          $sums = Get-ChildItem dist -File | ForEach-Object { "$((Get-FileHash $_ -Algorithm SHA256).Hash.ToLower())  $($_.Name)`n" }
+          -join $sums | Out-File dist/SHA256SUMS -Encoding ascii -NoNewline
           Get-Content dist/SHA256SUMS
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:

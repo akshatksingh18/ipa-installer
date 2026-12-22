@@ -1,0 +1,144 @@
+//! What the window and the background worker say to each other.
+
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+
+use crate::host::{Review, Step};
+use crate::renew::{Alerts, App, Settings, Trouble, When};
+
+/// Everything the window draws. Sent whole after each change.
+#[derive(Serialize, Debug, Clone, Default)]
+pub struct State {
+    pub apps: Vec<App>,
+    pub settings: Settings,
+    pub lead_days: i64,
+    /// "cable", "wifi" or "none".
+    pub phone: &'static str,
+    pub account: Option<String>,
+    pub busy: Option<Busy>,
+    pub ask: Option<Ask>,
+    pub problem: Option<Problem>,
+    pub message: Option<Message>,
+}
+
+#[derive(Serialize, Debug, Clone)]
+pub struct Busy {
+    pub title: String,
+    pub step: Option<Step>,
+    pub percent: i32,
+    pub next: Option<String>,
+}
+
+/// Why renewal is not getting through. Cleared by the next success.
+#[derive(Serialize, Debug, Clone)]
+pub struct Problem {
+    pub kind: Trouble,
+    pub text: String,
+}
+
+/// The result of something the person started.
+#[derive(Serialize, Debug, Clone)]
+pub struct Message {
+    pub ok: bool,
+    pub text: String,
+}
+
+#[derive(Serialize, Debug, Clone)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum Ask {
+    Review {
+        review: Review,
+    },
+    Confirm {
+        question: String,
+    },
+    Choose {
+        question: String,
+        items: Vec<String>,
+    },
+    Code {
+        sms: bool,
+        phones: Vec<Phone>,
+    },
+}
+
+#[derive(Serialize, Debug, Clone)]
+pub struct Phone {
+    pub id: u32,
+    pub digits: String,
+}
+
+pub enum Command {
+    RenewAll,
+    Retry,
+    Install(PathBuf),
+    SignIn {
+        email: String,
+        password: String,
+    },
+    SignOut,
+    Set(Change),
+    /// Stop renewing an app. It stays on the iPhone.
+    Forget(String),
+    Dismiss,
+    Quit,
+}
+
+#[derive(Deserialize, Debug, PartialEq)]
+#[serde(tag = "key", content = "value", rename_all = "lowercase")]
+pub enum Change {
+    When(When),
+    Alerts(Alerts),
+    Tray(bool),
+}
+
+#[derive(Deserialize, Debug, PartialEq)]
+#[serde(tag = "kind", content = "value", rename_all = "lowercase")]
+pub enum Answer {
+    Yes,
+    No,
+    Pick(usize),
+    Code(String),
+    Sms(u32),
+    Cancel,
+}
+
+pub enum Event {
+    State(Box<State>),
+    Alert(Alert),
+    Quit,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Alert {
+    pub title: String,
+    pub text: String,
+    /// Label of the button, when there is something to do.
+    pub button: Option<&'static str>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_page_and_the_app_agree_on_words() {
+        let change = |text| serde_json::from_str::<Change>(text).unwrap();
+        assert_eq!(
+            change(r#"{"key":"when","value":"daily"}"#),
+            Change::When(When::Daily)
+        );
+        assert_eq!(
+            change(r#"{"key":"tray","value":false}"#),
+            Change::Tray(false)
+        );
+        let answer = |text| serde_json::from_str::<Answer>(text).unwrap();
+        assert_eq!(answer(r#"{"kind":"yes"}"#), Answer::Yes);
+        assert_eq!(
+            answer(r#"{"kind":"code","value":"123456"}"#),
+            Answer::Code("123456".into())
+        );
+        assert_eq!(answer(r#"{"kind":"sms","value":2}"#), Answer::Sms(2));
+    }
+}

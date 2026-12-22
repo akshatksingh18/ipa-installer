@@ -3,12 +3,13 @@
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
-use dialoguer::{Confirm, Input, Password, Select};
+use plume_core::auth::Account;
 use plume_core::auth::anisette_data::AnisetteData;
-use plume_core::auth::{Account, TwoFactorAction, TwoFactorMethod, TwoFactorRequest};
 use plume_core::developer::DeveloperSession;
 use plume_core::{AnisetteConfiguration, CertificateIdentity, Error};
 
+use crate::host::Host;
+use crate::install::Stop;
 use crate::store::{SavedAccount, Store, impactor_key};
 
 /// Servers that answer "what would a real Mac say?", which Apple requires at sign-in. The first is
@@ -29,67 +30,71 @@ const NO_ACCOUNT_REQUEST: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <key>Request</key><dict><key>o</key><string>init</string></dict>
 </dict></plist>"#;
 
-pub async fn sign_in(store: &Store) -> Result<(DeveloperSession, SavedAccount)> {
-    match saved_sign_in(store).await? {
+pub async fn sign_in(store: &Store, host: &dyn Host) -> Result<(DeveloperSession, SavedAccount)> {
+    match saved_sign_in(store, host).await? {
         Some(signed_in) => Ok(signed_in),
-        None => new_sign_in(store).await,
+        None => new_sign_in(store, host).await,
     }
 }
 
 /// Uses the saved sign-in and never asks anything. `None` means a new sign-in is needed.
-pub async fn saved_sign_in(store: &Store) -> Result<Option<(DeveloperSession, SavedAccount)>> {
+pub async fn saved_sign_in(
+    store: &Store,
+    host: &dyn Host,
+) -> Result<Option<(DeveloperSession, SavedAccount)>> {
     let saved = store.account().unwrap_or_else(|error| {
-        println!("  The saved sign-in could not be read ({error:#}), so sign in again.");
+        host.say(&format!("The saved sign-in could not be read ({error:#})."));
         None
     });
     if let Some(saved) = saved {
         if !is_up(&saved.identity_server).await {
-            bail!(
-                "The Mac identity server ({}) is not answering. Try again later, or run \"sign-out\" to pick another one",
+            return Err(Stop::Network(format!(
+                "The Mac identity server ({}) can't be reached",
                 saved.identity_server
-            );
+            ))
+            .into());
         }
         let config = identity(store, &saved.identity_server)?;
         match DeveloperSession::new(saved.adsid.clone(), saved.token.clone(), config).await {
             Ok(session) => {
-                println!("  Signed in as {}.", saved.email);
+                host.say("Using the saved sign-in.");
                 return Ok(Some((session, saved)));
             }
             Err(Error::DeveloperApi { .. }) => {
-                println!("  Apple ended the saved sign-in, so sign in again.");
+                host.say("Apple ended the saved sign-in.");
             }
-            Err(error) => return Err(anyhow!(error).context("Could not reach Apple")),
+            Err(error) => {
+                return Err(Stop::Network(format!("Could not reach Apple: {error}")).into());
+            }
         }
     }
     Ok(None)
 }
 
-async fn new_sign_in(store: &Store) -> Result<(DeveloperSession, SavedAccount)> {
-    let server = pick_server().await?;
-    println!("  Your password goes only to Apple and is not saved.");
-    println!("  {server} supplies the Mac identity Apple expects. It never gets your password.");
-
-    let email: String = Input::new()
-        .with_prompt("  Apple ID email")
-        .interact_text()?;
-    let email = email.trim().to_string();
-    let password = Password::new()
-        .with_prompt("  Password (hidden while you type)")
-        .interact()?;
-
-    let credentials = (email.clone(), password);
-    println!("  Getting a Mac identity (can take a minute the first time)...");
+async fn new_sign_in(store: &Store, host: &dyn Host) -> Result<(DeveloperSession, SavedAccount)> {
+    let server = pick_server(host).await?;
+    host.say("Your password goes only to Apple and is not saved.");
+    host.say(&format!(
+        "{server} supplies the Mac identity Apple expects. It never gets your password."
+    ));
+    let credentials = host.credentials()?;
+    let email = credentials.0.clone();
+    host.say("Getting a Mac identity (can take a minute the first time)...");
     let mac = AnisetteData::new(identity(store, &server)?)
         .await
         .context("Could not get a Mac identity")?;
-    println!("  Signing in with Apple...");
-    let account = Account::login_with_anisette(|| Ok(credentials.clone()), ask_for_code, mac)
-        .await
-        .map_err(explain_sign_in)?;
+    host.say("Signing in with Apple...");
+    let account = Account::login_with_anisette(
+        || Ok(credentials.clone()),
+        |request| host.code(&request).map_err(|e| format!("{e:#}")),
+        mac,
+    )
+    .await
+    .map_err(explain_sign_in)?;
     drop(credentials);
 
     let session = DeveloperSession::using_account(account).await?;
-    let team_id = pick_team(&session).await?;
+    let team_id = pick_team(&session, host).await?;
     let saved = SavedAccount {
         email,
         adsid: session.adsid().clone(),
@@ -98,39 +103,8 @@ async fn new_sign_in(store: &Store) -> Result<(DeveloperSession, SavedAccount)> 
         identity_server: server,
     };
     store.save_account(&saved)?;
-    println!("  Signed in. The sign-in is saved, encrypted, for next time.");
+    host.say("Signed in. The sign-in is saved, encrypted, for next time.");
     Ok((session, saved))
-}
-
-fn ask_for_code(request: TwoFactorRequest) -> Result<TwoFactorAction, String> {
-    let phones = &request.trusted_phone_numbers;
-    let prompt = match request.method {
-        TwoFactorMethod::Sms => "  Code from the text message",
-        TwoFactorMethod::Device if phones.is_empty() => "  Code shown on your Apple device",
-        TwoFactorMethod::Device => {
-            "  Code shown on your Apple device (or type sms for a text message)"
-        }
-    };
-    let answer: String = Input::new()
-        .with_prompt(prompt)
-        .interact_text()
-        .map_err(|e| e.to_string())?;
-    let answer = answer.trim();
-
-    if !answer.eq_ignore_ascii_case("sms") || phones.is_empty() {
-        return Ok(TwoFactorAction::SubmitCode(answer.to_string()));
-    }
-    let labels: Vec<String> = phones
-        .iter()
-        .map(|p| format!("Number ending in {}", p.last_two_digits))
-        .collect();
-    let choice = Select::new()
-        .with_prompt("  Send it to")
-        .items(&labels)
-        .default(0)
-        .interact()
-        .map_err(|e| e.to_string())?;
-    Ok(TwoFactorAction::SendSms(phones[choice].id))
 }
 
 fn explain_sign_in(error: Error) -> anyhow::Error {
@@ -147,7 +121,7 @@ fn explain_sign_in(error: Error) -> anyhow::Error {
     }
 }
 
-async fn pick_team(session: &DeveloperSession) -> Result<String> {
+async fn pick_team(session: &DeveloperSession, host: &dyn Host) -> Result<String> {
     let teams = session.qh_list_teams().await?.teams;
     match teams.as_slice() {
         [] => bail!("This Apple ID has no developer team. Sign in once at developer.apple.com"),
@@ -157,11 +131,7 @@ async fn pick_team(session: &DeveloperSession) -> Result<String> {
                 .iter()
                 .map(|t| format!("{} ({})", t.name, t._type))
                 .collect();
-            let choice = Select::new()
-                .with_prompt("  Sign with which team?")
-                .items(&labels)
-                .default(0)
-                .interact()?;
+            let choice = host.choose("Sign with which team?", &labels)?;
             Ok(teams[choice].team_id.clone())
         }
     }
@@ -173,17 +143,17 @@ fn identity(store: &Store, server: &str) -> Result<AnisetteConfiguration> {
         .set_configuration_path(store.identity_dir(server)?))
 }
 
-async fn pick_server() -> Result<String> {
+async fn pick_server(host: &dyn Host) -> Result<String> {
     for (index, server) in IDENTITY_SERVERS.iter().enumerate() {
         if !is_up(server).await {
-            println!("  {server} is not answering.");
+            host.say(&format!("{server} is not answering."));
             continue;
         }
         let agreed = index == 0
-            || Confirm::new()
-                .with_prompt(format!("  Use {server} instead?"))
-                .default(false)
-                .interact()?;
+            || host.confirm(
+                &format!("The usual Mac identity server is down. Use {server} instead?"),
+                false,
+            )?;
         if agreed {
             return Ok(server.to_string());
         }
@@ -215,24 +185,24 @@ pub async fn is_up(server: &str) -> bool {
 
 /// Goes as far as Apple allows without an account: reaches the sign-in server and gets a working
 /// Mac identity, the same one a later sign-in reuses.
-pub async fn check_sign_in(store: &Store) -> Result<()> {
+pub async fn check_sign_in(store: &Store, host: &dyn Host) -> Result<()> {
     let server = store
         .account()?
         .map_or(IDENTITY_SERVERS[0].to_string(), |a| a.identity_server);
     if !is_up(&server).await {
         bail!("{server} is not answering");
     }
-    println!("  {server} is working.");
+    host.say(&format!("{server} is working."));
     plume_core::client()?
         .get("https://gsa.apple.com/grandslam/GsService2/lookup")
         .send()
         .await
         .context("Could not make a secure connection to Apple")?;
-    println!("  Secure connection to Apple's sign-in server works.");
+    host.say("Secure connection to Apple's sign-in server works.");
     let mac = AnisetteData::new(identity(store, &server)?)
         .await
         .context("Could not get a Mac identity")?;
-    println!("  Mac identity works.");
+    host.say("Mac identity works.");
     // Sent like a real sign-in but naming no account. Apple answers 503 to a Mac it refuses.
     let reply = plume_core::client()?
         .post("https://gsa.apple.com/grandslam/GsService2")
@@ -250,7 +220,7 @@ pub async fn check_sign_in(store: &Store) -> Result<()> {
             reply.status().as_u16()
         );
     }
-    println!("  Apple accepts this Mac identity.");
+    host.say("Apple accepts this Mac identity.");
     Ok(())
 }
 
@@ -270,30 +240,27 @@ pub async fn saved_certificate(
 /// for it, so Impactor's and Sideloadly's certificates are safe.
 pub async fn certificate(
     store: &Store,
+    host: &dyn Host,
     session: &DeveloperSession,
     team_id: &String,
 ) -> Result<CertificateIdentity> {
     if let Some(identity) = saved_certificate(store, session, team_id).await? {
-        println!("  Using the saved signing certificate.");
+        host.say("Using the saved signing certificate.");
         return Ok(identity);
     }
 
     if let Some(key) = impactor_key(team_id)
         && let Some(identity) = CertificateIdentity::from_saved_key(session, team_id, &key).await?
     {
-        println!("  Impactor already has a working certificate on this PC.");
-        println!("  Sharing it keeps the apps it signed working and uses no extra certificate.");
-        if Confirm::new()
-            .with_prompt("  Share Impactor's certificate?")
-            .default(true)
-            .interact()?
-        {
+        host.say("Impactor already has a working certificate on this PC.");
+        host.say("Sharing it keeps the apps it signed working and uses no extra certificate.");
+        if host.confirm("Share Impactor's certificate?", true)? {
             store.save_signing_key(team_id, &key)?;
             return Ok(identity);
         }
     }
 
-    println!("  Asking Apple for a new signing certificate...");
+    host.say("Asking Apple for a new signing certificate...");
     // Saved first: if anything fails after Apple issues it, the next run finds it again.
     let key = CertificateIdentity::new_key()?;
     store.save_signing_key(team_id, &key)?;
@@ -306,14 +273,16 @@ pub async fn certificate(
             message,
             ..
         }) => {
-            println!("  Apple will not issue another certificate: {message}");
-            println!("  Certificates on this account now:");
+            host.say(&format!(
+                "Apple will not issue another certificate: {message}"
+            ));
+            host.say("Certificates on this account now:");
             for cert in session.qh_list_certs(team_id).await?.certificates {
-                println!(
-                    "    - {} (expires {})",
+                host.say(&format!(
+                    "  - {} (expires {})",
                     cert.machine_name.as_deref().unwrap_or("unnamed"),
                     day(&cert.expiration_date)
-                );
+                ));
             }
             bail!(
                 "Stopped without removing any certificate, because apps signed with it would stop opening"
@@ -325,4 +294,13 @@ pub async fn certificate(
 
 pub fn day(date: &plist::Date) -> String {
     date.to_xml_format().chars().take(10).collect()
+}
+
+/// Seconds since 1970, as `renew.rs` counts time.
+pub fn seconds(date: &plist::Date) -> i64 {
+    let time = std::time::SystemTime::from(*date);
+    match time.duration_since(std::time::UNIX_EPOCH) {
+        Ok(after) => after.as_secs() as i64,
+        Err(_) => 0,
+    }
 }

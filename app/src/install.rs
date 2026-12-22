@@ -1,0 +1,441 @@
+//! The one way an app reaches the iPhone, shared by every command, the window and renewal.
+
+use std::fmt;
+use std::path::Path;
+use std::sync::Arc;
+
+use anyhow::{Context, Result, anyhow, bail};
+use plume_core::MachO;
+use plume_utils::{Bundle, Device, Package, PlistInfoTrait, Signer, SignerMode, SignerOptions};
+
+use crate::host::{Host, Review, SharedHost, Step, Unattended};
+use crate::plan::{InstalledApp, Outcome};
+use crate::renew::{App, HOUR, Trouble};
+use crate::store::Store;
+use crate::{apple, phone, plan};
+
+/// A failure with a known cause, so renewal knows when to try again.
+#[derive(Debug)]
+pub enum Stop {
+    Phone(String),
+    SignIn(String),
+    Network(String),
+    /// The app was removed from the iPhone, so there is nothing to renew.
+    Gone,
+}
+
+impl fmt::Display for Stop {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Stop::Phone(text) | Stop::SignIn(text) | Stop::Network(text) => f.write_str(text),
+            Stop::Gone => f.write_str("The app is no longer on the iPhone"),
+        }
+    }
+}
+
+impl std::error::Error for Stop {}
+
+pub fn stop(error: &anyhow::Error) -> Option<&Stop> {
+    error.chain().find_map(|e| e.downcast_ref())
+}
+
+pub fn trouble(error: &anyhow::Error) -> Trouble {
+    match stop(error) {
+        Some(Stop::Phone(_)) => Trouble::Phone,
+        Some(Stop::SignIn(_)) => Trouble::SignIn,
+        Some(Stop::Network(_)) => Trouble::Network,
+        Some(Stop::Gone) | None => Trouble::Other,
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Mode {
+    /// Someone is there to decide.
+    Ask,
+    /// Asks nothing. Anything a person should decide stops it instead.
+    Update,
+    /// Like `Update`, and must also gain time over the expiry known before.
+    Renew { expires: i64 },
+}
+
+/// Installs or updates an app, and keeps its IPA for renewal. `None` when the person said no.
+pub async fn install(
+    store: &Store,
+    host: &SharedHost,
+    ipa: &Path,
+    mode: Mode,
+) -> Result<Option<App>> {
+    let asks = mode == Mode::Ask;
+    let host: SharedHost = if asks {
+        host.clone()
+    } else {
+        Arc::new(Unattended(host.clone()))
+    };
+    let host = &host;
+
+    host.step(Step::Phone);
+    let (phone, apps) = find_phone(host.as_ref()).await?;
+    let package = Staged::open(ipa)?;
+    host.say(&package.label());
+
+    host.step(Step::Apple);
+    let (session, account) = if asks {
+        apple::sign_in(store, host.as_ref()).await?
+    } else {
+        apple::saved_sign_in(store, host.as_ref())
+            .await?
+            .ok_or_else(|| Stop::SignIn("Apple needs you to sign in again".into()))?
+    };
+
+    let id = plan::signed_id(&package.source_id, &account.team_id);
+    let outcome = plan::outcome(&package.source_id, &id, &apps);
+    if !asks {
+        if matches!(mode, Mode::Renew { .. }) && outcome == Outcome::New {
+            return Err(Stop::Gone.into());
+        }
+        if let Some(reason) = plan::unattended_stop(&outcome, &package.build) {
+            bail!("Stopped before changing anything: {reason}");
+        }
+    }
+    if !host.review(&review(&package, &outcome, &apps))? {
+        host.say("Nothing was changed.");
+        return Ok(None);
+    }
+
+    host.step(Step::Sign);
+    let certificate = if asks {
+        apple::certificate(store, host.as_ref(), &session, &account.team_id).await?
+    } else {
+        apple::saved_certificate(store, &session, &account.team_id)
+            .await?
+            .ok_or_else(|| Stop::SignIn("The signing certificate needs a new sign-in".into()))?
+    };
+    let bundle = package.unpack()?;
+    let wanted = entitlements(&bundle)?;
+    let mut signer = Signer::new(
+        Some(certificate),
+        SignerOptions {
+            mode: SignerMode::Pem,
+            ..Default::default()
+        },
+    );
+    let team = account.team_id.clone();
+    signer.modify_bundle(&bundle, &Some(team.clone())).await?;
+    session
+        .qh_ensure_device(&team, &phone.name, &phone.udid)
+        .await
+        .context("Could not register the iPhone with Apple")?;
+    signer
+        .register_bundle(&bundle, &session, &team, false)
+        .await
+        .context("Could not register the app with Apple")?;
+
+    let profile = signer
+        .provisioning_files
+        .iter()
+        .find(|p| p.bundle_id().as_deref() == Some(id.as_str()))
+        .context("Apple's permission file does not match this app")?;
+    let expires = apple::seconds(profile.expiration_date());
+    let last_day = apple::day(profile.expiration_date());
+    if let Mode::Renew { expires: before } = mode
+        && expires < before + HOUR
+    {
+        bail!("Apple did not give the app more time. Nothing was changed");
+    }
+    let mut missing = Vec::new();
+    for capability in plan::capabilities(wanted.as_ref(), profile.entitlements()) {
+        host.say(&format!(
+            "{}: {}",
+            capability.name,
+            if capability.granted {
+                "allowed"
+            } else {
+                "NOT allowed by Apple"
+            }
+        ));
+        if !capability.granted {
+            missing.push(capability.name);
+        }
+    }
+    if !missing.is_empty()
+        && !host.confirm(
+            &format!(
+                "Apple did not allow {}, so that part of the app will not work. Install anyway?",
+                missing.join(" or ")
+            ),
+            false,
+        )?
+    {
+        host.say("Nothing was installed.");
+        return Ok(None);
+    }
+    signer.sign_bundle(&bundle).await?;
+    host.say("Signed.");
+
+    host.step(Step::Send);
+    let progress = host.clone();
+    phone
+        .install_app(bundle.bundle_dir(), move |percent| {
+            progress.percent(percent);
+            async {}
+        })
+        .await
+        .map_err(explain_install)?;
+
+    host.step(Step::Confirm);
+    let now = phone::installed_apps(&phone).await?;
+    let app = now
+        .iter()
+        .find(|a| a.id == id)
+        .context("The iPhone accepted the app but does not list it")?;
+    host.say(&format!(
+        "{} {} (build {}) is on the iPhone. It stops opening after {last_day} unless it is renewed.",
+        app.name, app.version, app.build
+    ));
+    if phone::developer_mode(&phone).await == Some(false) {
+        host.say("Turn on Settings > Privacy & Security > Developer Mode before opening it.");
+    }
+    if asks {
+        host.say(
+            "If iOS says the developer is not trusted: Settings > General > VPN & Device Management.",
+        );
+    }
+
+    let app = App {
+        source_id: package.source_id.clone(),
+        id,
+        name: app.name.clone(),
+        version: app.version.clone(),
+        build: app.build.clone(),
+        expires,
+    };
+    remember(store, ipa, &app).context("The app is installed, but could not be set up to renew")?;
+    Ok(Some(app))
+}
+
+/// Keeps an app renewed that another tool installed, without installing it again.
+pub async fn track(store: &Store, host: &dyn Host, ipa: &Path) -> Result<App> {
+    let account = store
+        .account()?
+        .context("Sign in first with \"ipa-installer sign-in\"")?;
+    let (phone, apps) = find_phone(host).await?;
+    let package = Staged::open(ipa)?;
+    let id = plan::signed_id(&package.source_id, &account.team_id);
+    let Outcome::Update(now) = plan::outcome(&package.source_id, &id, &apps) else {
+        bail!(
+            "{} is not on the iPhone under this Apple ID",
+            package.label()
+        );
+    };
+    if now.build != package.build {
+        bail!(
+            "This file is build {}, but the iPhone has build {}. Use the file that is installed",
+            package.build,
+            now.build
+        );
+    }
+    let expires = *phone::expiries(&phone)
+        .await?
+        .get(&id)
+        .context("The iPhone does not say when this app expires")?;
+    let app = App {
+        source_id: package.source_id.clone(),
+        id,
+        name: now.name,
+        version: now.version,
+        build: now.build,
+        expires,
+    };
+    remember(store, ipa, &app)?;
+    Ok(app)
+}
+
+fn remember(store: &Store, ipa: &Path, app: &App) -> Result<()> {
+    store.save_ipa(&app.source_id, ipa)?;
+    let mut memory = store.memory()?;
+    memory.keep(app.clone());
+    store.save_memory(&memory)
+}
+
+pub async fn find_phone(host: &dyn Host) -> Result<(Device, Vec<InstalledApp>)> {
+    let mut phones = phone::connected()
+        .await
+        .map_err(|e| Stop::Phone(format!("{e:#}")))?;
+    let phone = match phones.len() {
+        0 => {
+            return Err(Stop::Phone(
+                "No iPhone found. Unlock it on this Wi-Fi, or plug it in".into(),
+            )
+            .into());
+        }
+        1 => phones.remove(0),
+        _ => {
+            let names: Vec<String> = phones.iter().map(|p| p.to_string()).collect();
+            phones.remove(host.choose("Which iPhone?", &names)?)
+        }
+    };
+    let apps = phone::installed_apps(&phone)
+        .await
+        .map_err(|e| Stop::Phone(format!("{e:#}")))?;
+    host.say(&format!(
+        "Connected by {}.",
+        if phone::is_on_cable(&phone) {
+            "cable"
+        } else {
+            "Wi-Fi"
+        }
+    ));
+    Ok((phone, apps))
+}
+
+fn review(package: &Staged, outcome: &Outcome, apps: &[InstalledApp]) -> Review {
+    let mut warnings = Vec::new();
+    let mut now = None;
+    match outcome {
+        Outcome::Update(app) => {
+            now = Some(format!("{} (build {})", app.version, app.build));
+            if let Some(reason) = plan::unattended_stop(outcome, &package.build) {
+                warnings.push(format!("Not a normal update: {reason}."));
+            }
+        }
+        Outcome::New if plan::free_slots_full(apps) => warnings.push(format!(
+            "This iPhone already has {} sideloaded apps, so Apple will probably refuse with a free account.",
+            plan::FREE_APP_LIMIT
+        )),
+        Outcome::New => {}
+        Outcome::SecondCopy(copies) => {
+            let copies: Vec<_> = copies.iter().map(|c| c.id.as_str()).collect();
+            warnings.push(format!(
+                "A copy signed another way is already on the iPhone ({}). This would add a second, empty app. The existing one and its data stay.",
+                copies.join(", ")
+            ));
+        }
+    }
+    Review {
+        name: package.name.clone(),
+        new: format!("{} (build {})", package.version, package.build),
+        now,
+        warnings,
+    }
+}
+
+/// Runs the unpack, rename and sign steps on a temporary copy, without an identity.
+pub async fn test_sign(ipa: &Path) -> Result<()> {
+    let package = Staged::open(ipa)?;
+    println!("{}", package.label());
+    let bundle = package.unpack()?;
+    let id = plan::signed_id(&package.source_id, "TESTTEAM00");
+    let mut signer = Signer::new(
+        None,
+        SignerOptions {
+            mode: SignerMode::Adhoc,
+            custom_identifier: Some(id.clone()),
+            ..Default::default()
+        },
+    );
+    signer.modify_bundle(&bundle, &None).await?;
+    let wanted = entitlements(&bundle)?.unwrap_or_default();
+    signer.sign_bundle(&bundle).await?;
+
+    if bundle.get_bundle_identifier().as_deref() != Some(id.as_str()) {
+        bail!("The app ID was not changed");
+    }
+    if !bundle
+        .bundle_dir()
+        .join("_CodeSignature/CodeResources")
+        .exists()
+    {
+        bail!("The signature is missing");
+    }
+    let wanted: Vec<_> = wanted.keys().map(String::as_str).collect();
+    println!("Asks for: {}", wanted.join(", "));
+    println!("Test signing works. The copy was deleted.");
+    Ok(())
+}
+
+fn explain_install(error: plume_utils::Error) -> anyhow::Error {
+    let text = error.to_string();
+    let error = anyhow!(error);
+    if text.contains("maximum number") || text.contains("MaximumNumber") {
+        error.context(
+            "The iPhone already has the most apps a free Apple ID allows. Remove one first",
+        )
+    } else {
+        error.context("The iPhone refused the app. Anything already installed was left as it was")
+    }
+}
+
+fn entitlements(bundle: &Bundle) -> Result<Option<plist::Dictionary>> {
+    let name = bundle
+        .get_executable()
+        .context("The app has no main program")?;
+    Ok(MachO::new(bundle.bundle_dir().join(name))?
+        .entitlements()
+        .clone())
+}
+
+pub fn is_ipa(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("ipa"))
+}
+
+/// An IPA copied to a temporary folder, which is deleted when this is dropped.
+struct Staged {
+    package: Option<Package>,
+    name: String,
+    source_id: String,
+    version: String,
+    build: String,
+}
+
+impl Staged {
+    fn open(ipa: &Path) -> Result<Self> {
+        if !ipa.is_file() {
+            bail!("There is no file at {}", ipa.display());
+        }
+        let package = Package::new(ipa.to_path_buf())
+            .with_context(|| format!("{} is not a readable IPA", ipa.display()))?;
+        Ok(Self {
+            name: package.get_name().unwrap_or_else(|| "App".into()),
+            source_id: package
+                .get_bundle_identifier()
+                .context("The app has no bundle ID")?,
+            version: package.get_version().unwrap_or_default(),
+            build: package.get_build_version().unwrap_or_default(),
+            package: Some(package),
+        })
+    }
+
+    fn label(&self) -> String {
+        format!("{} {} (build {})", self.name, self.version, self.build)
+    }
+
+    fn unpack(&self) -> Result<Bundle> {
+        let package = self
+            .package
+            .as_ref()
+            .context("The app was already removed")?;
+        Ok(package.get_package_bundle()?)
+    }
+}
+
+impl Drop for Staged {
+    fn drop(&mut self) {
+        if let Some(package) = self.package.take() {
+            package.remove_package_stage();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_cause_survives_added_context() {
+        let error = anyhow::Error::from(Stop::Phone("gone".into())).context("Renewing App");
+        assert_eq!(trouble(&error), Trouble::Phone);
+        assert!(matches!(stop(&error), Some(Stop::Phone(_))));
+        assert_eq!(trouble(&anyhow!("anything else")), Trouble::Other);
+    }
+}

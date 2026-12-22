@@ -1,12 +1,18 @@
 //! Finding the iPhone and reading what is installed on it.
 
+use std::collections::HashMap;
+use std::time::Duration;
+
 use anyhow::{Context, Result, bail};
 use idevice::IdeviceService;
 use idevice::amfi::AmfiClient;
 use idevice::installation_proxy::InstallationProxyClient;
+use idevice::misagent::MisagentClient;
 use idevice::usbmuxd::{Connection, UsbmuxdAddr, UsbmuxdConnection};
+use plume_core::MobileProvision;
 use plume_utils::Device;
 
+use crate::apple;
 use crate::plan::InstalledApp;
 
 const LABEL: &str = "ipa-installer";
@@ -80,4 +86,49 @@ pub async fn developer_mode(phone: &Device) -> Option<bool> {
         .to_provider(UsbmuxdAddr::default(), LABEL);
     let mut amfi = AmfiClient::connect(&provider).await.ok()?;
     amfi.get_developer_mode_status().await.ok()
+}
+
+/// How an iPhone is connected, without waking it: "cable", "wifi" or "none".
+pub async fn presence() -> &'static str {
+    let look = async {
+        let mut usbmuxd = UsbmuxdConnection::default().await.ok()?;
+        let found = usbmuxd.get_devices().await.ok()?;
+        let cable = found
+            .iter()
+            .any(|d| matches!(d.connection_type, Connection::Usb));
+        match (found.is_empty(), cable) {
+            (true, _) => None,
+            (_, true) => Some("cable"),
+            _ => Some("wifi"),
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(10), look)
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or("none")
+}
+
+/// When each sideloaded app stops opening, by app ID, read from the permission files on the iPhone.
+pub async fn expiries(phone: &Device) -> Result<HashMap<String, i64>> {
+    let provider = phone
+        .usbmuxd_device
+        .as_ref()
+        .context("The iPhone is no longer connected")?
+        .to_provider(UsbmuxdAddr::default(), LABEL);
+    let profiles = MisagentClient::connect(&provider).await?.copy_all().await?;
+
+    let mut expiries = HashMap::new();
+    for profile in profiles {
+        let Ok(profile) = MobileProvision::load_with_bytes(profile) else {
+            continue;
+        };
+        let Some(id) = profile.bundle_id() else {
+            continue;
+        };
+        let expires = apple::seconds(profile.expiration_date());
+        let latest = expiries.entry(id).or_insert(expires);
+        *latest = expires.max(*latest);
+    }
+    Ok(expiries)
 }
