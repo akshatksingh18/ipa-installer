@@ -21,6 +21,8 @@ const HELP: &str = "\
 IPA Installer: installs an IPA on your iPhone with your own Apple ID.
 
   ipa-installer [file.ipa]        install (asks for the file when none is given)
+  ipa-installer update <ipa>      update an installed app without asking anything
+  ipa-installer sign-in           sign in once and set up signing; nothing is installed
   ipa-installer check             test the iPhone connection and the way to Apple, no sign-in
   ipa-installer test-sign <ipa>   unpack and sign a throwaway copy; no Apple ID, no iPhone
   ipa-installer sign-out          forget the saved Apple sign-in on this PC";
@@ -58,7 +60,9 @@ fn main() {
 async fn run(args: &[String]) -> Result<()> {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     match args.as_slice() {
-        [] => install(None).await,
+        [] => install(None, false).await,
+        ["update", ipa] => install(Some(PathBuf::from(ipa)), true).await,
+        ["sign-in"] => sign_in().await,
         ["check"] => check().await,
         ["test-sign", ipa] => test_sign(Path::new(ipa)).await,
         ["sign-out"] => {
@@ -73,7 +77,7 @@ async fn run(args: &[String]) -> Result<()> {
             );
             Ok(())
         }
-        [ipa] if is_ipa(Path::new(ipa)) => install(Some(PathBuf::from(ipa))).await,
+        [ipa] if is_ipa(Path::new(ipa)) => install(Some(PathBuf::from(ipa)), false).await,
         _ => {
             println!("{HELP}");
             Ok(())
@@ -81,11 +85,22 @@ async fn run(args: &[String]) -> Result<()> {
     }
 }
 
-async fn install(ipa: Option<PathBuf>) -> Result<()> {
+async fn sign_in() -> Result<()> {
+    let store = Store::open()?;
+    println!("Apple ID");
+    let (session, account) = apple::sign_in(&store).await?;
+    println!("Signing certificate");
+    apple::certificate(&store, &session, &account.team_id).await?;
+    println!("Ready. Updates can now run without asking for anything.");
+    Ok(())
+}
+
+/// With `unattended`, nothing is asked: anything a person should decide stops it instead.
+async fn install(ipa: Option<PathBuf>, unattended: bool) -> Result<()> {
     let store = Store::open()?;
 
     println!("1. iPhone");
-    let phone = pick_phone().await?;
+    let phone = pick_phone(unattended).await?;
     let apps = phone::installed_apps(&phone).await?;
     describe_phone(&phone, &apps).await;
 
@@ -98,17 +113,31 @@ async fn install(ipa: Option<PathBuf>) -> Result<()> {
     println!("  {}", package.label());
 
     println!("\n3. Apple ID");
-    let (session, account) = apple::sign_in(&store).await?;
+    let (session, account) = if unattended {
+        apple::saved_sign_in(&store)
+            .await?
+            .context("There is no working saved sign-in. Run \"ipa-installer sign-in\" first")?
+    } else {
+        apple::sign_in(&store).await?
+    };
 
     println!("\n4. Plan");
     let id = plan::signed_id(&package.source_id, &account.team_id);
-    if !confirm_plan(&package, &id, &apps)? {
+    if !confirm_plan(&package, &id, &apps, unattended)? {
         println!("  Nothing was changed.");
         return Ok(());
     }
 
     println!("\n5. Sign");
-    let certificate = apple::certificate(&store, &session, &account.team_id).await?;
+    let certificate = if unattended {
+        apple::saved_certificate(&store, &session, &account.team_id)
+            .await?
+            .context(
+                "There is no working signing certificate. Run \"ipa-installer sign-in\" first",
+            )?
+    } else {
+        apple::certificate(&store, &session, &account.team_id).await?
+    };
     let bundle = package.unpack()?;
     let wanted = entitlements(&bundle)?;
     let mut signer = Signer::new(
@@ -147,7 +176,11 @@ async fn install(ipa: Option<PathBuf>) -> Result<()> {
             }
         );
     }
-    if capabilities.iter().any(|c| !c.granted)
+    let missing = capabilities.iter().any(|c| !c.granted);
+    if missing && unattended {
+        bail!("Stopped before installing: parts of the app would stop working");
+    }
+    if missing
         && !Confirm::new()
             .with_prompt("  Parts of the app will not work. Install anyway?")
             .default(false)
@@ -236,11 +269,12 @@ async fn test_sign(ipa: &Path) -> Result<()> {
     Ok(())
 }
 
-async fn pick_phone() -> Result<Device> {
+async fn pick_phone(unattended: bool) -> Result<Device> {
     let mut phones = phone::connected().await?;
     match phones.len() {
         0 => bail!("No iPhone found. Connect it with a cable, unlock it and tap Trust"),
         1 => Ok(phones.remove(0)),
+        _ if unattended => bail!("More than one iPhone is connected"),
         _ => {
             let choice = Select::new()
                 .with_prompt("  Which iPhone?")
@@ -306,8 +340,15 @@ fn pick_ipa() -> Result<PathBuf> {
     Ok(PathBuf::from(typed.trim().trim_matches('"')))
 }
 
-fn confirm_plan(package: &Staged, id: &str, apps: &[InstalledApp]) -> Result<bool> {
-    let safe = match plan::outcome(&package.source_id, id, apps) {
+fn confirm_plan(
+    package: &Staged,
+    id: &str,
+    apps: &[InstalledApp],
+    unattended: bool,
+) -> Result<bool> {
+    let outcome = plan::outcome(&package.source_id, id, apps);
+    let stop = plan::unattended_stop(&outcome, &package.build);
+    let safe = match outcome {
         Outcome::Update(now) => {
             println!(
                 "  Update {} {} (build {}) to {} (build {}). iOS keeps its data on an update.",
@@ -335,6 +376,12 @@ fn confirm_plan(package: &Staged, id: &str, apps: &[InstalledApp]) -> Result<boo
             false
         }
     };
+    if unattended {
+        if let Some(reason) = stop {
+            bail!("Stopped before changing anything: {reason}");
+        }
+        return Ok(true);
+    }
     Ok(Confirm::new()
         .with_prompt("  Continue?")
         .default(safe)

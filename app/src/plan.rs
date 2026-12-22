@@ -67,6 +67,24 @@ pub fn free_slots_full(installed: &[InstalledApp]) -> bool {
     installed.iter().filter(|a| a.sideloaded).count() >= FREE_APP_LIMIT
 }
 
+/// Why an update must not go ahead without someone watching, or `None` when it may.
+pub fn unattended_stop(outcome: &Outcome, new_build: &str) -> Option<&'static str> {
+    let Outcome::Update(now) = outcome else {
+        return Some("it would not update an app this tool can already update");
+    };
+    match (build_parts(&now.build), build_parts(new_build)) {
+        (Some(old), Some(new)) if new >= old => None,
+        (Some(_), Some(_)) => {
+            Some("the iPhone has a newer build, and going back can break its data")
+        }
+        _ => Some("the builds cannot be compared"),
+    }
+}
+
+fn build_parts(build: &str) -> Option<Vec<u64>> {
+    build.split('.').map(|part| part.parse().ok()).collect()
+}
+
 /// Capabilities worth stopping for: the app was built to use them and would quietly lose them.
 const WATCHED: &[(&str, &str)] = &[
     ("com.apple.developer.healthkit", "Apple Health"),
@@ -161,6 +179,19 @@ mod tests {
         assert!(!free_slots_full(&apps));
         apps.push(app("c", true));
         assert!(free_slots_full(&apps));
+    }
+
+    #[test]
+    fn unattended_only_updates_forwards() {
+        let mut now = app("a", true);
+        now.build = "9".into();
+        let update = Outcome::Update(now);
+        assert_eq!(unattended_stop(&update, "10"), None);
+        assert_eq!(unattended_stop(&update, "9"), None);
+        assert!(unattended_stop(&update, "8").is_some());
+        assert!(unattended_stop(&update, "beta").is_some());
+        assert!(unattended_stop(&Outcome::New, "10").is_some());
+        assert!(unattended_stop(&Outcome::SecondCopy(vec![]), "10").is_some());
     }
 
     #[test]

@@ -9,6 +9,8 @@ the Apple Devices app and the iPhone on a cable the first time.
 | Command | Does |
 | --- | --- |
 | `ipa-installer` | Full install; lists the IPAs in `Downloads\IPAs` |
+| `ipa-installer sign-in` | One-time sign-in and signing certificate; installs nothing |
+| `ipa-installer update <ipa>` | Updates an installed app with the saved sign-in, asking nothing. Stops on a new app, second copy, older build or lost permission |
 | `ipa-installer check` | Tests the iPhone connection, Apple's sign-in server and the Mac identity, no sign-in |
 | `ipa-installer test-sign <ipa>` | Signs a throwaway copy, no Apple ID or iPhone |
 | `ipa-installer sign-out` | Forgets the saved sign-in; keeps the signing key |

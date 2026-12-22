@@ -30,6 +30,14 @@ const NO_ACCOUNT_REQUEST: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 </dict></plist>"#;
 
 pub async fn sign_in(store: &Store) -> Result<(DeveloperSession, SavedAccount)> {
+    match saved_sign_in(store).await? {
+        Some(signed_in) => Ok(signed_in),
+        None => new_sign_in(store).await,
+    }
+}
+
+/// Uses the saved sign-in and never asks anything. `None` means a new sign-in is needed.
+pub async fn saved_sign_in(store: &Store) -> Result<Option<(DeveloperSession, SavedAccount)>> {
     let saved = store.account().unwrap_or_else(|error| {
         println!("  The saved sign-in could not be read ({error:#}), so sign in again.");
         None
@@ -45,7 +53,7 @@ pub async fn sign_in(store: &Store) -> Result<(DeveloperSession, SavedAccount)> 
         match DeveloperSession::new(saved.adsid.clone(), saved.token.clone(), config).await {
             Ok(session) => {
                 println!("  Signed in as {}.", saved.email);
-                return Ok((session, saved));
+                return Ok(Some((session, saved)));
             }
             Err(Error::DeveloperApi { .. }) => {
                 println!("  Apple ended the saved sign-in, so sign in again.");
@@ -53,7 +61,7 @@ pub async fn sign_in(store: &Store) -> Result<(DeveloperSession, SavedAccount)> 
             Err(error) => return Err(anyhow!(error).context("Could not reach Apple")),
         }
     }
-    new_sign_in(store).await
+    Ok(None)
 }
 
 async fn new_sign_in(store: &Store) -> Result<(DeveloperSession, SavedAccount)> {
@@ -246,6 +254,18 @@ pub async fn check_sign_in(store: &Store) -> Result<()> {
     Ok(())
 }
 
+/// The certificate this app already uses, if it still works. Never asks and never makes one.
+pub async fn saved_certificate(
+    store: &Store,
+    session: &DeveloperSession,
+    team_id: &String,
+) -> Result<Option<CertificateIdentity>> {
+    let Some(key) = store.signing_key(team_id)? else {
+        return Ok(None);
+    };
+    Ok(CertificateIdentity::from_saved_key(session, team_id, &key).await?)
+}
+
 /// Finds or makes the signing certificate. Nothing here can revoke one: the engine has no code
 /// for it, so Impactor's and Sideloadly's certificates are safe.
 pub async fn certificate(
@@ -253,9 +273,7 @@ pub async fn certificate(
     session: &DeveloperSession,
     team_id: &String,
 ) -> Result<CertificateIdentity> {
-    if let Some(key) = store.signing_key(team_id)?
-        && let Some(identity) = CertificateIdentity::from_saved_key(session, team_id, &key).await?
-    {
+    if let Some(identity) = saved_certificate(store, session, team_id).await? {
         println!("  Using the saved signing certificate.");
         return Ok(identity);
     }
