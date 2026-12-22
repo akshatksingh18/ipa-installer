@@ -4,12 +4,14 @@ Full pages with sample data and switchable options that Akshat picks from before
 Open each file in a browser.
 
 **Status:** `window.html` is decided: A for all four (calendar, renew at 3 days left, alerts only for
-problems, tray icon shown).
+problems, tray icon shown). `files.html` waits for Akshat's pick; A, the Files page, is recommended.
 
 ## Files
 
 - `window.html` — read before building the window, renewal or alerts: main window layout, when to
   renew, which alerts, tray icon, and every failure state.
+- `files.html` — read before building the list of IPA files in `Downloads\IPAs`: which app each file
+  belongs to and what happens to it. A: Files page, B: under the calendar, C: by app.
 
 ## Working agreement
 

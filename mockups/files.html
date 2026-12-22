@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Mockups of the list of IPA files in the IPA Installer window, with sample data.">
+<title>IPA Installer file list mockups</title>
+<style>
+/* Hallmark · v2.0.0 · shape: app screen · genre: modern-minimal · theme: custom (plain Windows look, by the owner's standing preference) · signature: each file beside the app it belongs to · scope: app
+ * critique: one accent for actions and state; the calendar shows the gap between renewal and expiry */
+:root {
+  color-scheme: light;
+  --font: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --page: oklch(94% 0.004 230); --surface: oklch(99% 0.002 230); --soft: oklch(95.5% 0.005 230);
+  --line: oklch(86% 0.008 230); --edge: oklch(60% 0.012 230);
+  --ink: oklch(24% 0.012 230); --quiet: oklch(45% 0.014 230);
+  --accent: oklch(47% 0.09 210); --on-accent: oklch(99% 0.002 230); --accent-soft: oklch(84% 0.05 210);
+  --warn: oklch(47% 0.11 60); --warn-soft: oklch(94% 0.04 80);
+  --bad: oklch(48% 0.16 27); --bad-soft: oklch(94% 0.03 27);
+  --r: 6px; --r-lg: 10px;
+}
+[data-theme="dark"] {
+  color-scheme: dark;
+  --page: oklch(17% 0.006 230); --surface: oklch(23% 0.008 230); --soft: oklch(28% 0.009 230);
+  --line: oklch(36% 0.01 230); --edge: oklch(62% 0.012 230);
+  --ink: oklch(95% 0.004 230); --quiet: oklch(77% 0.01 230);
+  --accent: oklch(77% 0.09 210); --on-accent: oklch(20% 0.02 210); --accent-soft: oklch(44% 0.06 210);
+  --warn: oklch(82% 0.11 75); --warn-soft: oklch(32% 0.04 75);
+  --bad: oklch(77% 0.12 27); --bad-soft: oklch(32% 0.06 27);
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; overflow-x: clip; } [hidden] { display: none !important; }
+body { background: var(--page); color: var(--ink); font: 1rem/1.5 var(--font); }
+h1, h2, h3, p, ul, dl, dd, fieldset { margin: 0; padding: 0; }
+h1, h2, h3 { font-weight: 600; line-height: 1.25; overflow-wrap: break-word; min-width: 0; text-wrap: balance; }
+h2 { font-size: 1.375rem; } h3 { font-size: 1rem; }
+.small { font-size: .875rem; } .quiet { color: var(--quiet); }
+
+/* App */
+.app { min-height: 100vh; display: grid; grid-template-rows: auto 1fr auto; background: var(--surface); }
+.bar { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: .6rem 1.25rem; border-bottom: 1px solid var(--line); }
+.bar nav { display: flex; gap: 1.25rem; }
+.bar nav button { border: 0; background: none; padding: .4rem 0; border-radius: 0; border-bottom: 2px solid transparent; color: var(--quiet); }
+.bar nav button:hover { color: var(--ink); background: none; } .bar nav button[aria-current] { color: var(--ink); border-color: var(--accent); }
+a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.body { padding: 1.5rem 1.25rem; display: grid; gap: 1.5rem; }
+.main-body { min-height: 24rem; align-content: start; }
+.head { display: flex; flex-wrap: wrap; gap: 1rem; justify-content: space-between; align-items: center; }
+.head > div { flex: 1 1 20rem; min-width: 0; } .head p { color: var(--quiet); max-width: 58ch; margin-top: .25rem; }
+.head.warn, .head.bad { padding: 1rem; border-radius: var(--r); } .head.warn { background: var(--warn-soft); } .head.bad { background: var(--bad-soft); }
+.head.warn p, .head.bad p { color: var(--ink); }
+button { font: inherit; min-height: 2.5rem; padding: .4rem 1rem; border-radius: var(--r); border: 1px solid var(--edge); background: var(--surface); color: var(--ink); cursor: pointer; white-space: nowrap; }
+button:hover { background: var(--soft); } button:active { transform: translateY(1px); }
+button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); } button.primary:hover { text-decoration: underline; }
+button:disabled, button:disabled:hover { background: var(--soft); color: var(--quiet); border-color: var(--line); cursor: not-allowed; }
+.actions { display: flex; flex-wrap: wrap; gap: .6rem; }
+.foot { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .75rem; padding: .75rem 1.25rem; border-top: 1px solid var(--line); }
+.rows { list-style: none; }
+.meter { height: 8px; border-radius: 4px; background: var(--soft); overflow: hidden; } .meter i { display: block; height: 100%; background: var(--accent); }
+.meter.warn i { background: var(--warn); } .meter.bad i { background: var(--bad); }
+.t-warn { color: var(--warn); } .t-bad { color: var(--bad); }
+
+/* Renewal calendar */
+.cal { display: grid; grid-template-columns: 7.5rem repeat(9, minmax(0, 1fr)); row-gap: .5rem; font-variant-numeric: tabular-nums; }
+.cal .day { text-align: center; font-size: .875rem; color: var(--quiet); padding-block: .3rem; line-height: 1.3; }
+.cal .today { color: var(--ink); font-weight: 600; background: var(--soft); border-radius: var(--r); }
+.cal .name { align-self: center; line-height: 1.3; }
+.track { grid-column: 2 / -1; display: grid; grid-template-columns: subgrid; height: 3rem; border-top: 1px solid var(--line); align-items: center; }
+.track > * { grid-row: 1; }
+.span { height: 1.75rem; border-radius: var(--r); background: var(--accent-soft); } .span.warn { background: var(--warn-soft); border: 1px solid var(--warn); } .span.bad { background: var(--bad-soft); border: 1px solid var(--bad); }
+.mark { justify-self: center; font-size: .875rem; font-weight: 600; background: var(--accent); color: var(--on-accent); border-radius: 4px; padding: .1rem .3rem; }
+.key { display: flex; flex-wrap: wrap; gap: .4rem 1.25rem; font-size: .875rem; color: var(--quiet); align-items: center; }
+.key b { display: inline-block; width: 1.5rem; height: .8rem; border-radius: 3px; vertical-align: -1px; margin-right: .4rem; background: var(--accent-soft); } .key b.m { background: var(--accent); }
+
+
+.steps { list-style: none; display: grid; gap: .5rem; } .steps li { display: flex; justify-content: space-between; gap: 1rem; border-top: 1px solid var(--line); padding-top: .5rem; }
+.pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.25rem; align-items: start; }
+.facts { display: grid; grid-template-columns: 9rem minmax(0, 1fr); gap: .5rem 1rem; } .facts dt { color: var(--quiet); }
+.field { display: grid; gap: .3rem; max-width: 22rem; } .field input, select { font: inherit; height: 2.5rem; padding-inline: .7rem; border: 1px solid var(--edge); border-radius: var(--r); background: var(--surface); color: var(--ink); max-width: 100%; }
+.set { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .5rem 1.5rem; padding-block: .9rem; border-top: 1px solid var(--line); } .set > div { flex: 1 1 18rem; }
+@media (max-width: 44rem) {
+  .pair { grid-template-columns: minmax(0, 1fr); }
+  .cal { grid-template-columns: repeat(9, minmax(0, 1fr)); } .cal .name { grid-column: 1 / -1; } .cal .corner { display: none; } .track { grid-column: 1 / -1; }
+  .mark { font-size: .75rem; }
+}
+
+.banner { display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding: .75rem 1rem; border-radius: var(--r); background: var(--soft); overflow-wrap: anywhere; } .banner.bad { background: var(--bad-soft); }
+.meter i { transform-origin: left; width: 100%; }
+.view { display: grid; gap: 1.5rem; }
+.stack { display: grid; gap: 1.25rem; align-content: start; justify-items: start; } .stack > p { max-width: 60ch; }
+.warnings { list-style: none; display: grid; gap: .5rem; } .warnings li { background: var(--warn-soft); padding: .75rem 1rem; border-radius: var(--r); }
+body.drop .app { outline: 3px solid var(--accent); outline-offset: -3px; }
+/* Mockup page */
+h1 { font-size: 1.75rem; }
+main.page { max-width: 54rem; margin-inline: auto; padding: 1.5rem 1.25rem 4rem; }
+.page > p { color: var(--quiet); max-width: 62ch; margin-top: .35rem; }
+.switches { padding-block: 1rem; display: grid; gap: .5rem; }
+.switches fieldset { border: 0; display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; }
+.switches legend { float: left; width: 5.5rem; font-size: .875rem; color: var(--quiet); }
+.pick { position: relative; }
+.pick input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.pick span { display: block; white-space: nowrap; padding: .35rem .7rem; border: 1px solid var(--edge); border-radius: var(--r); background: var(--surface); font-size: .875rem; }
+.pick:hover span { background: var(--soft); }
+.pick input:checked + span { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.pick input:focus-visible + span { outline: 2px solid var(--ink); outline-offset: 2px; }
+/* The real window is about this size, so what needs scrolling here needs it there */
+.app { min-height: 0; height: 37rem; max-width: 51rem; border: 1px solid var(--line); border-radius: var(--r-lg); overflow: hidden; grid-template-rows: auto minmax(0, 1fr) auto; }
+.main-body { min-height: 0; overflow-y: auto; }
+
+/* File list */
+.files { list-style: none; border-bottom: 1px solid var(--line); }
+.files li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 15rem) 6rem; gap: .25rem 1.25rem; align-items: center; min-height: 4rem; padding-block: .5rem; border-top: 1px solid var(--line); }
+.files .file { overflow-wrap: anywhere; }
+.files button { justify-self: end; }
+.files .off h3 { color: var(--quiet); }
+.group { display: grid; gap: .75rem; }
+.versions { width: 100%; border-collapse: collapse; } .versions th, .versions td { text-align: left; padding: .7rem 1rem .7rem 0; border-top: 1px solid var(--line); vertical-align: middle; font-weight: 400; }
+.versions thead th { border: 0; padding-block: 0 .4rem; color: var(--quiet); font-size: .875rem; } .versions tbody th { font-weight: 600; }
+.versions td:last-child { padding-right: 0; text-align: right; }
+@media (max-width: 44rem) {
+  .files li { grid-template-columns: minmax(0, 1fr); } .files button { justify-self: start; }
+  .versions thead { display: none; } .versions tr, .versions td, .versions tbody th { display: block; } .versions td { border: 0; padding-top: 0; } .versions td:last-child { text-align: left; }
+}
+</style>
+</head>
+<body>
+<main class="page">
+  <h1>Which file is for which app?</h1>
+  <p>Three ways to show it, with sample data. Switch the situation to see how each one reacts.</p>
+  <div class="switches" id="switches"></div>
+  <div class="app">
+    <header class="bar"><nav aria-label="Pages" id="nav"></nav><span class="small quiet" id="phone"></span></header>
+    <div class="body main-body" id="view" tabindex="0" role="region" aria-label="Window content"></div>
+    <footer class="foot" id="foot"></footer>
+  </div>
+</main>
+<script>
+const OPTIONS = {
+  view: ['Option', [['a', 'A: Files page'], ['b', 'B: Under the calendar'], ['c', 'C: By app']]],
+  now: ['Situation', [['done', 'All installed'], ['away', 'New version, iPhone away'], ['choice', 'Waiting for you'], ['mixed', 'Skipped files'], ['failed', 'Install failed'], ['empty', 'Empty folder']]],
+  theme: ['Look', [['dark', 'Dark'], ['light', 'Light']]],
+};
+const pick = { view: 'a', now: 'mixed', theme: 'dark', ...Object.fromEntries(new URLSearchParams(location.hash.slice(1))) };
+
+// app, version, build, file, status, note, button. `skip` marks a file nothing will happen to.
+const flow = { app: 'FlowState', version: '0.65.0', build: 93, file: 'FlowState-0.65.0-93.ipa', status: 'Installed', done: true };
+const music = { app: 'Music App', version: '0.126.0', build: 186, file: 'MusicApp-0.126.0-186.ipa', status: 'Installed', done: true };
+const FILES = {
+  done: [flow, music],
+  away: [{ app: 'Music App', version: '0.127.0', build: 187, file: 'MusicApp-0.127.0-187.ipa', status: 'New version', note: 'Installs when your iPhone is back' }, flow],
+  choice: [{ app: 'FlowState', version: '0.66.0', build: 94, file: 'FlowState-0.66.0-94.ipa', status: 'New version', note: 'Set to “Only tell me”', button: 'Install' }, music],
+  mixed: [
+    { app: 'Recipe Box', fresh: true, version: '1.0', build: 1, file: 'RecipeBox-1.0.ipa', status: 'New app', button: 'Install' },
+    flow, music,
+    { app: 'Music App', version: '0.125.0', build: 185, file: 'old copy.ipa', status: 'Skipped', note: 'Your iPhone has a newer build', skip: true },
+    { app: 'Unknown app', fresh: true, file: 'download.ipa', status: 'Can’t be read', note: 'It may still be copying', skip: true },
+  ],
+  failed: [{ app: 'Music App', version: '0.127.0', build: 187, file: 'MusicApp-0.127.0-187.ipa', status: 'Didn’t install', note: 'Lost the iPhone. Tries again by itself', button: 'Try now', tone: 't-bad' }, flow],
+  empty: [],
+};
+const ON_PHONE = [['FlowState', '0.65.0', 93], ['Music App', '0.126.0', 186]];
+
+const HEAD = {
+  done: ['All files are installed', 'Nothing for you to do.'],
+  away: ['Music App 0.127.0 is ready', 'It installs by itself when your iPhone is back.'],
+  choice: ['FlowState 0.66.0 is waiting for you', 'You asked to be told first. Install it when you’re ready.'],
+  mixed: ['Recipe Box is a new app', 'Install it once. After that, new versions install by themselves.'],
+  failed: ['Music App 0.127.0 didn’t install', 'It tries again by itself. The old version still works.'],
+};
+const head = () => `<div class="head"><div><h2>${HEAD[pick.now][0]}</h2><p>${HEAD[pick.now][1]}</p></div></div>`;
+const button = f => f.button ? `<button class="${f.tone ? '' : 'primary'}">${f.button}</button>` : '';
+const status = f => `<div><p class="${f.tone ?? ''} ${f.skip ? 'quiet' : ''}">${f.status}</p>${f.note ? `<p class="small quiet">${f.note}</p>` : ''}</div>`;
+const rows = files => `<ul class="files">${files.map(f => `<li class="${f.skip ? 'off' : ''}"><div><h3>${f.app}${f.version ? ` ${f.version}` : ''}</h3><p class="small quiet file">${f.file}</p></div>${status(f)}${button(f)}</li>`).join('')}</ul>`;
+const nothing = '<div class="head"><div><h2>No IPA files yet</h2><p>Put one in Downloads\\IPAs and it shows up here with the app it belongs to.</p></div></div>';
+
+function calendar() {
+  const days = ['Mon 21', 'Tue 22', 'Wed 23', 'Thu 24', 'Fri 25', 'Sat 26', 'Sun 27', 'Mon 28', 'Tue 29'];
+  return `<div class="head"><div><h2>Both apps are up to date</h2><p>Next renewal: Saturday, December 26. Nothing for you to do.</p></div></div>
+    <div class="cal"><span class="corner"></span>${days.map((d, i) => `<span class="day ${i === 1 ? 'today' : ''}">${d.replace(' ', '<br>')}</span>`).join('')}
+    ${ON_PHONE.map(([name]) => `<div class="name">${name}<br><span class="small quiet">7 days left</span></div><div class="track"><span class="span" style="grid-column:1 / 10"></span><span class="mark" style="grid-column:6">Renew</span></div>`).join('')}</div>`;
+}
+
+function byApp(files) {
+  const known = ON_PHONE.map(([name, v, b]) => {
+    const f = files.find(x => x.app === name && !x.skip);
+    return `<tr><th scope="row">${name}</th><td>${v}<br><span class="small quiet">build ${b}</span></td><td>${f ? `${f.version}<br><span class="small quiet file">${f.file}</span>` : '<span class="quiet">No file</span>'}</td><td>${f ? status(f.done ? { ...f, status: 'Same version' } : f) : ''}</td><td>${f ? button(f) : ''}</td></tr>`;
+  }).join('');
+  const other = files.filter(f => f.fresh || f.skip);
+  return `<table class="versions"><thead><tr><th scope="col">App</th><th scope="col">On iPhone</th><th scope="col">In the folder</th><th scope="col">Status</th><th></th></tr></thead><tbody>${known}</tbody></table>
+    ${other.length ? `<div class="group"><h3>Other files</h3>${rows(other)}</div>` : ''}`;
+}
+
+function draw() {
+  const files = FILES[pick.now], fold = pick.view === 'b', news = files.filter(f => !f.done);
+  document.documentElement.dataset.theme = pick.theme;
+  document.getElementById('switches').innerHTML = Object.entries(OPTIONS).map(([key, [label, items]]) => `<fieldset><legend>${label}</legend>${items.map(([v, text]) => `<label class="pick"><input type="radio" name="${key}" value="${v}" ${pick[key] === v ? 'checked' : ''}><span>${text}</span></label>`).join('')}</fieldset>`).join('');
+  document.getElementById('nav').innerHTML = (fold ? ['Apps', 'Settings'] : ['Apps', 'Files', 'Settings']).map(n => `<button ${n === (fold ? 'Apps' : 'Files') ? 'aria-current="page"' : ''}>${n}</button>`).join('');
+  document.getElementById('phone').textContent = pick.now === 'away' ? 'iPhone asleep, seen 12 min ago' : 'iPhone on Wi-Fi';
+  let view;
+  if (fold) view = calendar() + (news.length ? `<div class="group"><h3>Files in Downloads\\IPAs</h3>${rows(news)}</div>` : `<p class="quiet">${files.length ? 'Files in Downloads\\IPAs: FlowState and Music App, both installed.' : 'No files in Downloads\\IPAs.'}</p>`);
+  else if (pick.view === 'c') view = (files.length ? head() : nothing) + byApp(files);
+  else view = files.length ? head() + rows(files) : nothing;
+  document.getElementById('view').innerHTML = view;
+  document.getElementById('foot').innerHTML = fold
+    ? '<span class="small quiet">Drop an IPA here, or put a new version in Downloads\\IPAs.</span><span class="actions"><button>Renew all now</button><button>Choose IPA</button></span>'
+    : '<span class="small quiet">New versions go in Downloads\\IPAs. File names don’t matter.</span><span class="actions"><button>Open folder</button><button>Choose IPA</button></span>';
+}
+document.getElementById('switches').addEventListener('change', e => {
+  pick[e.target.name] = e.target.value;
+  history.replaceState(null, '', `#${new URLSearchParams(pick)}`);
+  draw();
+  document.querySelector(`input[name="${e.target.name}"]:checked`).focus();
+});
+draw();
+</script>
+</body>
+</html>
