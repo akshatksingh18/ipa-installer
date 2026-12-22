@@ -1,0 +1,227 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Mockups of the IPA Installer window, renewal and alerts, with sample data.">
+<title>IPA Installer mockups</title>
+<style>
+/* Hallmark · v2.0.0 · shape: app screen · genre: modern-minimal · theme: custom (plain Windows look, by the owner's standing preference) · signature: the renewal calendar · scope: app
+ * critique: one accent for actions and state; the calendar shows the gap between renewal and expiry */
+:root {
+  --font: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --page: oklch(94% 0.004 230); --surface: oklch(99% 0.002 230); --soft: oklch(95.5% 0.005 230);
+  --line: oklch(86% 0.008 230); --edge: oklch(60% 0.012 230);
+  --ink: oklch(24% 0.012 230); --quiet: oklch(45% 0.014 230);
+  --accent: oklch(47% 0.09 210); --on-accent: oklch(99% 0.002 230); --accent-soft: oklch(84% 0.05 210);
+  --warn: oklch(47% 0.11 60); --warn-soft: oklch(94% 0.04 80);
+  --bad: oklch(48% 0.16 27); --bad-soft: oklch(94% 0.03 27);
+  --r: 6px; --r-lg: 10px;
+}
+[data-theme="dark"] {
+  --page: oklch(17% 0.006 230); --surface: oklch(23% 0.008 230); --soft: oklch(28% 0.009 230);
+  --line: oklch(36% 0.01 230); --edge: oklch(62% 0.012 230);
+  --ink: oklch(95% 0.004 230); --quiet: oklch(77% 0.01 230);
+  --accent: oklch(77% 0.09 210); --on-accent: oklch(20% 0.02 210); --accent-soft: oklch(44% 0.06 210);
+  --warn: oklch(82% 0.11 75); --warn-soft: oklch(32% 0.04 75);
+  --bad: oklch(77% 0.12 27); --bad-soft: oklch(32% 0.06 27);
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; overflow-x: clip; }
+body { background: var(--page); color: var(--ink); font: 1rem/1.5 var(--font); }
+h1, h2, h3, p, ul, dl, dd, fieldset { margin: 0; padding: 0; }
+h1, h2, h3 { font-weight: 600; line-height: 1.25; overflow-wrap: break-word; min-width: 0; text-wrap: balance; }
+h1 { font-size: 1.75rem; } h2 { font-size: 1.375rem; } h3 { font-size: 1rem; }
+.small { font-size: .875rem; } .quiet { color: var(--quiet); }
+main { max-width: 71rem; margin-inline: auto; padding: 2rem 1.25rem 5rem; }
+main > section { margin-top: 3.5rem; }
+main > section > p { max-width: 62ch; margin: .35rem 0 1.25rem; color: var(--quiet); }
+
+/* Mockup switches */
+.switches { position: sticky; top: 0; z-index: 2; background: var(--page); border-bottom: 1px solid var(--line); padding-block: .75rem; margin-top: 1.25rem; display: grid; gap: .5rem; }
+.switches fieldset { border: 0; display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; }
+.switches legend { float: left; width: 7.5rem; font-size: .875rem; color: var(--quiet); }
+@media (min-width: 64rem) and (min-height: 30rem) { .switches { grid-template-columns: repeat(2, minmax(0, 1fr)); } .switches fieldset:nth-child(5) { grid-column: 1 / -1; } }
+.pick { position: relative; }
+.pick input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.pick span { display: block; white-space: nowrap; padding: .35rem .7rem; border: 1px solid var(--edge); border-radius: var(--r); background: var(--surface); font-size: .875rem; }
+.pick:hover span { background: var(--soft); }
+.pick input:checked + span { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.pick input:focus-visible + span { outline: 2px solid var(--ink); outline-offset: 2px; }
+
+/* App */
+.app { max-width: 50rem; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); }
+.bar { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: .6rem 1.25rem; border-bottom: 1px solid var(--line); }
+.bar nav { display: flex; gap: 1.25rem; }
+.bar a { color: var(--quiet); text-decoration: none; padding-block: .4rem; border-bottom: 2px solid transparent; white-space: nowrap; }
+.bar a:hover { color: var(--ink); } .bar a[aria-current] { color: var(--ink); border-color: var(--accent); }
+a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.body { padding: 1.5rem 1.25rem; display: grid; gap: 1.5rem; }
+.main-body { min-height: 24rem; align-content: start; }
+.head { display: flex; flex-wrap: wrap; gap: 1rem; justify-content: space-between; align-items: center; }
+.head > div { flex: 1 1 20rem; min-width: 0; } .head p { color: var(--quiet); max-width: 58ch; margin-top: .25rem; }
+.head.warn, .head.bad { padding: 1rem; border-radius: var(--r); } .head.warn { background: var(--warn-soft); } .head.bad { background: var(--bad-soft); }
+.head.warn p, .head.bad p { color: var(--ink); }
+button { font: inherit; min-height: 2.5rem; padding: .4rem 1rem; border-radius: var(--r); border: 1px solid var(--edge); background: var(--surface); color: var(--ink); cursor: pointer; white-space: nowrap; }
+button:hover { background: var(--soft); } button:active { transform: translateY(1px); }
+button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); } button.primary:hover { text-decoration: underline; }
+button:disabled, button:disabled:hover { background: var(--soft); color: var(--quiet); border-color: var(--line); cursor: not-allowed; }
+.actions { display: flex; flex-wrap: wrap; gap: .6rem; }
+.foot { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .75rem; padding: .75rem 1.25rem; border-top: 1px solid var(--line); }
+.rows { list-style: none; }
+.rows li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 1.25rem; align-items: center; padding-block: .9rem; border-top: 1px solid var(--line); }
+.rows li:last-child { border-bottom: 1px solid var(--line); }
+.meter { height: 8px; border-radius: 4px; background: var(--soft); overflow: hidden; } .meter i { display: block; height: 100%; background: var(--accent); }
+.meter.warn i { background: var(--warn); } .meter.bad i { background: var(--bad); }
+.t-warn { color: var(--warn); } .t-bad { color: var(--bad); }
+
+/* Renewal calendar */
+.cal { display: grid; grid-template-columns: 7.5rem repeat(9, minmax(0, 1fr)); row-gap: .5rem; font-variant-numeric: tabular-nums; }
+.cal .day { text-align: center; font-size: .875rem; color: var(--quiet); padding-block: .3rem; line-height: 1.3; }
+.cal .today { color: var(--ink); font-weight: 600; background: var(--soft); border-radius: var(--r); }
+.cal .name { align-self: center; line-height: 1.3; }
+.track { grid-column: 2 / -1; display: grid; grid-template-columns: subgrid; height: 3rem; border-top: 1px solid var(--line); align-items: center; }
+.track > * { grid-row: 1; }
+.span { height: 1.75rem; border-radius: var(--r); background: var(--accent-soft); } .span.warn { background: var(--warn-soft); border: 1px solid var(--warn); } .span.bad { background: var(--bad-soft); border: 1px solid var(--bad); }
+.mark { justify-self: center; font-size: .875rem; font-weight: 600; background: var(--accent); color: var(--on-accent); border-radius: 4px; padding: .1rem .3rem; }
+.key { display: flex; flex-wrap: wrap; gap: .4rem 1.25rem; font-size: .875rem; color: var(--quiet); align-items: center; }
+.key b { display: inline-block; width: 1.5rem; height: .8rem; border-radius: 3px; vertical-align: -1px; margin-right: .4rem; background: var(--accent-soft); } .key b.m { background: var(--accent); }
+
+/* Countdown */
+.count { display: grid; grid-template-columns: 11rem minmax(0, 1fr); gap: 2rem; align-items: center; }
+.ring { position: relative; width: 11rem; } .ring svg { display: block; width: 100%; } .ring circle { fill: none; stroke-width: 9; stroke: var(--soft); }
+.ring .fill { stroke: var(--accent); stroke-linecap: round; } .ring .fill.warn { stroke: var(--warn); } .ring .fill.bad { stroke: var(--bad); }
+.ring div { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; } .ring strong { font-size: 2.75rem; line-height: 1; font-weight: 600; }
+.count .rows li { grid-template-columns: minmax(0, 1fr) auto; }
+
+.steps { list-style: none; display: grid; gap: .5rem; } .steps li { display: flex; justify-content: space-between; gap: 1rem; border-top: 1px solid var(--line); padding-top: .5rem; }
+.pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.25rem; align-items: start; }
+.facts { display: grid; grid-template-columns: 9rem minmax(0, 1fr); gap: .5rem 1rem; } .facts dt { color: var(--quiet); }
+.field { display: grid; gap: .3rem; max-width: 22rem; } .field input, select { font: inherit; height: 2.5rem; padding-inline: .7rem; border: 1px solid var(--edge); border-radius: var(--r); background: var(--surface); color: var(--ink); max-width: 100%; }
+.set { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .5rem 1.5rem; padding-block: .9rem; border-top: 1px solid var(--line); } .set > div { flex: 1 1 18rem; }
+.note { max-width: 24rem; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); padding: 1rem; display: grid; gap: .5rem; } .note p { color: var(--quiet); }
+.notes { display: flex; flex-wrap: wrap; gap: 1.25rem; align-items: flex-start; } .notes > * { flex: 1 1 19rem; }
+.menu button { border: 0; text-align: left; width: 100%; background: none; } .menu button:hover { background: var(--soft); }
+@media (max-width: 44rem) {
+  .switches { position: static; } .switches legend { width: 100%; float: none; }
+  .pair, .count { grid-template-columns: minmax(0, 1fr); } .rows li { grid-template-columns: minmax(0, 1fr); gap: .5rem; }
+  .cal { grid-template-columns: repeat(9, minmax(0, 1fr)); } .cal .name { grid-column: 1 / -1; } .cal .corner { display: none; } .track { grid-column: 1 / -1; }
+  .mark { font-size: .75rem; }
+}
+</style>
+</head>
+<body>
+<main>
+  <h1>IPA Installer: window and renewal</h1>
+  <p class="quiet">Sample data only. Today there is no window, only typed commands. Buttons here do nothing; the switches change every screen below.</p>
+  <noscript><p>These mockups need scripting to switch between options.</p></noscript>
+  <div class="switches" id="switches"></div>
+
+  <section><h2>1. Main window</h2><p id="layoutNote"></p><div class="app" id="main"></div></section>
+
+  <section><h2>2. Install or update an app</h2><p>Choose an IPA or drop it on the window. You see what will change before anything reaches the iPhone.</p>
+    <div class="app"><div class="bar"><strong>Update FlowState</strong><span class="small quiet">iPhone connected over Wi-Fi</span></div>
+      <div class="body pair"><div><h3>Before you start</h3><dl class="facts" style="margin-top:.75rem"><dt>On iPhone</dt><dd>Version 1.0, build 10</dd><dt>This file</dt><dd>Version 1.1, build 11</dd><dt>App data</dt><dd>Kept, installed over the same app</dd><dt>Apple Health</dt><dd>Allowed</dd></dl></div>
+      <div><h3>While it runs</h3><ul class="steps" style="margin-top:.75rem"><li><span>Check with Apple</span><span class="quiet">Done</span></li><li><span>Sign the app</span><span class="quiet">Done</span></li><li><span>Send to iPhone</span><strong>60%</strong></li><li class="quiet"><span>Confirm on iPhone</span><span>Next</span></li></ul></div></div>
+      <div class="foot"><span class="small quiet">Stops if the file is older, or would add a second copy.</span><span class="actions"><button>Cancel</button><button class="primary">Update app</button></span></div></div></section>
+
+  <section><h2>3. Sign in to Apple</h2><p>Shown on first use, and only again if Apple ends the saved sign-in.</p>
+    <div class="app"><div class="body pair"><div class="body" style="padding:0"><label class="field">Apple ID<input type="email" value="you@example.com" autocomplete="off"></label><label class="field">Password<input type="password" autocomplete="off"></label><div><button class="primary">Sign in</button></div></div>
+      <div class="body" style="padding:0"><label class="field">Code from your iPhone<input inputmode="numeric" maxlength="6" autocomplete="off"></label><p class="small quiet">Appears after the password. Your password goes only to Apple and is never saved. The sign-in is saved, encrypted, on this PC.</p></div></div></div></section>
+
+  <section><h2>4. Settings</h2><p>Everything has a working default, so you can ignore this screen.</p><div class="app" id="settings"></div></section>
+
+  <section><h2>5. Alerts</h2><p id="alertNote"></p><div class="notes" id="alerts"></div></section>
+</main>
+<script>
+const S = { layout: 'calendar', state: 'ok', when: 'three', alerts: 'needed', tray: 'yes', theme: 'light' };
+const SWITCHES = [
+  ['layout', '1. Main window', { calendar: 'A. Calendar', list: 'B. List', count: 'C. Countdown' }],
+  ['when', '2. Renew', { three: 'A. At 3 days left', daily: 'B. Every day' }],
+  ['alerts', '3. Alerts', { needed: 'A. Only problems', every: 'B. Problems and renewals' }],
+  ['tray', '4. Tray icon', { yes: 'A. Show it', no: 'B. No icon' }],
+  ['state', 'Situation', { ok: 'All good', busy: 'Renewing', phone: 'iPhone not found', signin: 'Sign-in needed', expired: 'Expired', empty: 'No apps yet' }],
+  ['theme', 'Appearance', { light: 'Light', dark: 'Dark' }],
+];
+const NOTES = {
+  calendar: 'Shows when each app renews and when it would stop working, so the safety gap is visible.',
+  list: 'One row per app with days left. The most compact, and the most familiar.',
+  count: 'One big number for the app that expires first. Quickest to read, with the least detail.',
+};
+// Sample dates: day of December 2026; the 22nd is a Tuesday.
+const NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const day = d => NAMES[(d - 20 + 14) % 7] + ' ' + (d > 31 ? d - 31 : d);
+function situation() {
+  const daily = S.when === 'daily';
+  const retry = daily ? 'It has kept trying every day since Thursday.' : 'It has kept trying since Saturday.';
+  return {
+    ok: { today: 22, ends: [29, 29], renew: daily ? 23 : 26, title: 'Both apps are up to date', text: `Next renewal: ${daily ? 'tomorrow' : 'Saturday, December 26'}. Nothing for you to do.` },
+    busy: { today: daily ? 23 : 26, ends: [29, 29], title: 'Renewing FlowState', text: 'Sending to iPhone over Wi-Fi. You can keep using your PC.', busy: 60 },
+    phone: { today: 27, ends: [29, 29], tone: 'warn', title: 'Your iPhone can’t be found', text: `${retry} Unlock it on this Wi-Fi, or plug it in, before Tuesday.`, act: 'Try now' },
+    signin: { today: 27, ends: [29, 29], tone: 'warn', title: 'Apple needs you to sign in again', text: 'Renewal is paused until you do. Both apps still work until Tuesday.', act: 'Sign in' },
+    expired: { today: 30, ends: [29, 29], tone: 'bad', title: 'Both apps have expired', text: 'They won’t open until renewed. Don’t delete them: their data is still on your iPhone.', act: 'Renew now' },
+    empty: { today: 22, empty: true, title: 'No apps yet', text: 'Choose an IPA to install it. Renewal starts by itself afterwards.', act: 'Choose IPA' },
+  }[S.state];
+}
+const APPS = ['FlowState', 'Music App'];
+const left = (end, x) => Math.max(0, end - x.today);
+const leftText = n => n === 0 ? 'Expired' : n === 1 ? '1 day left' : `${n} days left`;
+const tone = n => n === 0 ? 'bad' : n < 3 ? 'warn' : '';
+const cls = n => tone(n) ? `t-${tone(n)}` : '';
+function calendar(x) {
+  const start = x.today - 1, days = Array.from({ length: 9 }, (_, i) => start + i);
+  return `<div><div class="cal"><span class="corner"></span>${days.map(d => `<span class="day ${d === x.today ? 'today' : ''}">${day(d).replace(' ', '<br>')}</span>`).join('')}
+    ${APPS.map((a, i) => { const n = left(x.ends[i], x), end = Math.min(9, x.ends[i] - start + 1);
+      return `<div class="name">${a}<br><span class="small ${cls(n) || 'quiet'}">${leftText(n)}</span></div><div class="track"><span class="span ${tone(n)}" style="grid-column:1 / ${end + 1}"></span>${x.renew ? `<span class="mark" style="grid-column:${x.renew - start + 1}">Renew</span>` : ''}</div>`; }).join('')}
+    </div><p class="key" style="margin-top:.9rem"><span><b></b>App works</span>${x.renew ? '<span><b class="m"></b>Renews by itself</span>' : ''}</p></div>`;
+}
+function rows(x, bars) {
+  return `<ul class="rows">${APPS.map((a, i) => { const n = left(x.ends[i], x);
+    return `<li><div><h3>${a}</h3><span class="small quiet">${n ? 'Works until' : 'Stopped'} ${day(x.ends[i])}</span></div>${bars ? `<div class="meter ${tone(n)}"><i style="width:${n / 7 * 100}%"></i></div>` : ''}<span class="${cls(n)}">${leftText(n)}</span></li>`; }).join('')}</ul>`;
+}
+function countdown(x) {
+  const n = Math.min(...x.ends.map(e => left(e, x))), c = 2 * Math.PI * 44;
+  return `<div class="count"><div class="ring"><svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="44"/>${n ? `<circle class="fill ${tone(n)}" cx="50" cy="50" r="44" stroke-dasharray="${n / 7 * c} ${c}" transform="rotate(-90 50 50)"/>` : ''}</svg><div><strong class="${cls(n)}">${n}</strong><span class="small quiet">${n === 1 ? 'day left' : 'days left'}</span></div></div>${rows(x, false)}</div>`;
+}
+function main() {
+  const x = situation();
+  const view = x.empty ? '' : S.layout === 'calendar' ? calendar(x) : S.layout === 'list' ? rows(x, true) : countdown(x);
+  return `<div class="bar"><nav aria-label="App"><a href="#main" aria-current="page">Apps</a><a href="#settings">Settings</a></nav><span class="small quiet">${S.state === 'phone' ? 'iPhone not found' : 'iPhone on Wi-Fi'}</span></div>
+    <div class="body main-body"><div class="head ${x.tone || ''}"><div><h2>${x.title}</h2><p>${x.text}</p></div>${x.act ? `<button class="primary">${x.act}</button>` : ''}</div>
+    ${x.busy ? `<div class="meter" role="progressbar" aria-label="Sending FlowState" aria-valuenow="${x.busy}" aria-valuemin="0" aria-valuemax="100"><i style="width:${x.busy}%"></i></div>` : ''}${view}</div>
+    ${x.empty ? '' : `<div class="foot"><span class="small quiet">${x.busy ? 'Music App is next.' : 'Drop an IPA here to install or update an app.'}</span><span class="actions"><button ${x.busy ? 'disabled' : ''}>Renew all now</button><button ${x.busy ? 'disabled' : ''}>Choose IPA</button></span></div>`}`;
+}
+function select(label, key, options) {
+  return `<select aria-label="${label}" data-key="${key}">${Object.entries(options).map(([k, v]) => `<option value="${k}" ${S[key] === k ? 'selected' : ''}>${v}</option>`).join('')}</select>`;
+}
+function settings() {
+  const row = (t, d, c) => `<div class="set"><div><h3>${t}</h3><p class="small quiet">${d}</p></div>${c}</div>`;
+  return `<div class="bar"><nav aria-label="Settings"><a href="#main">Apps</a><a href="#settings" aria-current="page">Settings</a></nav></div><div class="body" style="gap:0">
+    ${row('Renew apps', S.when === 'daily' ? 'Checks with Apple every day, so apps usually have 6 to 7 days left.' : 'Leaves three days to keep trying if the iPhone is away.', select('Renew apps', 'when', { three: 'At 3 days left', daily: 'Every day' }))}
+    ${row('Alerts', 'Problems always alert you.', select('Alerts', 'alerts', { needed: 'Only problems', every: 'Problems and renewals' }))}
+    ${row('Icon by the clock', 'Renewal runs either way, whenever the PC is awake.', select('Icon by the clock', 'tray', { yes: 'Show', no: 'Hide' }))}
+    ${row('Apple ID', 'you@example.com, signed in on this PC.', '<button>Sign out</button>')}
+    ${row('Saved app files', 'The last IPA of each app is kept, because renewing needs it.', '<button>Open folder</button>')}</div>`;
+}
+function alerts() {
+  const n = (t, p, b) => `<div class="note"><h3>${t}</h3><p class="small">${p}</p>${b ? `<div><button>${b}</button></div>` : ''}</div>`;
+  return n('FlowState and Music App: 2 days left', 'Your iPhone can’t be found. Unlock it on this Wi-Fi, or plug it in.', 'Try now')
+    + n('Sign in to Apple again', 'Renewal is paused. Your apps still work until Tuesday.', 'Sign in')
+    + (S.alerts === 'every' ? n('FlowState and Music App renewed', 'Both now work for 7 more days.', '') : '')
+    + (S.tray === 'yes' ? '<div class="note menu"><h3>Tray icon menu</h3><p class="small">Next renewal: ' + (S.when === 'daily' ? 'tomorrow' : 'Saturday') + '</p><div><button>Open IPA Installer</button><button>Renew all now</button><button>Quit</button></div></div>' : '');
+}
+function render() {
+  document.documentElement.dataset.theme = S.theme;
+  document.getElementById('main').innerHTML = main();
+  document.getElementById('settings').innerHTML = settings();
+  document.getElementById('alerts').innerHTML = alerts();
+  document.getElementById('layoutNote').textContent = NOTES[S.layout];
+  document.getElementById('alertNote').textContent = S.alerts === 'every' ? 'Windows notifications for problems, plus a quiet one after each renewal.' : 'Windows notifications only when something needs you. Successful renewals stay silent.';
+  document.querySelectorAll('#switches input').forEach(i => { i.checked = S[i.name] === i.value; });
+}
+document.getElementById('switches').innerHTML = SWITCHES.map(([k, t, o]) => `<fieldset><legend>${t}</legend>${Object.entries(o).map(([v, l]) => `<label class="pick"><input type="radio" name="${k}" value="${v}"><span>${l}</span></label>`).join('')}</fieldset>`).join('');
+document.addEventListener('change', e => { const k = e.target.dataset.key || e.target.name; if (k in S) { S[k] = e.target.value; render(); } });
+render();
+</script>
+</body>
+</html>

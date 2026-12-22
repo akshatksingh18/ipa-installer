@@ -13,6 +13,7 @@ Keep Impactor and Sideloadly in use until its gate passes.
 - `setup.md` — read before building, running or changing CI: commands, data locations, sources.
 - `app/` — our code; `build.rs` stops Windows asking for administrator rights. `main.rs` is the install flow, `plan.rs` the tested decisions, `phone.rs` the
   iPhone, `apple.rs` sign-in and certificates, `store.rs` encrypted storage.
+- `mockups/` — [its CLAUDE.md](mockups/CLAUDE.md); read before building any screen.
 - `engine/` — code copied from Impactor; `engine/README.md` records the source and every change.
 - `.github/workflows/build.yml` — tests and the Windows ARM64 build.
 
