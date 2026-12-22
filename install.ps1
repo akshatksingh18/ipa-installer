@@ -6,6 +6,9 @@ $ErrorActionPreference = 'Stop'
 $dir = Join-Path $env:LOCALAPPDATA 'Programs\IPA Installer'
 $exe = Join-Path $dir 'IPA Installer.exe'
 $shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'IPA Installer.lnk'
+# A second shortcut beside the IPAs, for those who keep them in Downloads\IPAs.
+$ipas = Join-Path $env:USERPROFILE 'Downloads\IPAs'
+$beside = Join-Path $ipas 'IPA Installer.lnk'
 $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $alerts = 'HKCU:\Software\Classes\AppUserModelId\IpaInstaller.App'
 $files = 'IPA Installer.exe', 'ipa-installer.exe', 'icon.ico'
@@ -28,7 +31,7 @@ if ($running) {
 if ($Remove) {
     Remove-ItemProperty $run 'IPA Installer' -ErrorAction SilentlyContinue
     if (Test-Path $alerts) { Remove-Item $alerts -Recurse }
-    if (Test-Path $shortcut) { Remove-Item $shortcut }
+    foreach ($path in $shortcut, $beside) { if (Test-Path $path) { Remove-Item $path } }
     if (Test-Path $dir) { Remove-Item $dir -Recurse }
     Write-Host 'Removed. The sign-in and saved apps stay in %LOCALAPPDATA%\IpaInstaller.'
     return
@@ -37,10 +40,14 @@ if ($Remove) {
 New-Item -ItemType Directory -Force $dir | Out-Null
 foreach ($name in $files) { Copy-Item (Join-Path $PSScriptRoot $name) $dir -Force }
 
-$link = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcut)
-$link.TargetPath = $exe
-$link.IconLocation = Join-Path $dir 'icon.ico'
-$link.Save()
+$shell = New-Object -ComObject WScript.Shell
+foreach ($path in $shortcut, $beside) {
+    if (-not (Test-Path (Split-Path $path))) { continue }
+    $link = $shell.CreateShortcut($path)
+    $link.TargetPath = $exe
+    $link.IconLocation = Join-Path $dir 'icon.ico'
+    $link.Save()
+}
 
 # Start with Windows, in the background, so renewal keeps running.
 Set-ItemProperty $run 'IPA Installer' "`"$exe`" --background"

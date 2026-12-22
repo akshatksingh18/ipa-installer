@@ -93,6 +93,11 @@ pub enum Change {
     When(When),
     Alerts(Alerts),
     Tray(bool),
+    /// Whether newer versions of an app install by themselves.
+    Updates {
+        id: String,
+        on: bool,
+    },
 }
 
 #[derive(Deserialize, Debug, PartialEq)]
@@ -134,6 +139,13 @@ mod tests {
         assert_eq!(
             change(r#"{"key":"tray","value":false}"#),
             Change::Tray(false)
+        );
+        assert_eq!(
+            change(r#"{"key":"updates","value":{"id":"a","on":false}}"#),
+            Change::Updates {
+                id: "a".into(),
+                on: false
+            }
         );
         let answer = |text| serde_json::from_str::<Answer>(text).unwrap();
         assert_eq!(answer(r#"{"kind":"yes"}"#), Answer::Yes);

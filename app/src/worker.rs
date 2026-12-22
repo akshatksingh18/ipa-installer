@@ -1,9 +1,10 @@
 //! Does all the work behind the window on one thread: watches for the iPhone, renews apps in time,
 //! tries again after failures and carries questions to the window.
 
+use std::collections::HashMap;
 use std::io::Write;
 use std::panic::AssertUnwindSafe;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -14,6 +15,7 @@ use plume_core::auth::{TwoFactorAction, TwoFactorMethod, TwoFactorRequest};
 use tokio::runtime::Runtime;
 
 use crate::host::{Host, Review, SharedHost, Step};
+use crate::inbox::{self, Inbox, Ipa};
 use crate::install::{self, Mode, Stop};
 use crate::renew::{self, Alerts, App, DAY, Trouble};
 use crate::store::Store;
@@ -50,6 +52,8 @@ pub fn start(commands: Receiver<Command>, answers: Receiver<Answer>, publish: Pu
                 failed: None,
                 seen: now(),
                 present: false,
+                inbox: Inbox::default(),
+                tried: HashMap::new(),
             }
             .run(&commands),
             Err(error) => host.finish(false, format!("{error:#}")),
@@ -66,6 +70,9 @@ struct Worker {
     /// When the iPhone last answered, or when this started.
     seen: i64,
     present: bool,
+    inbox: Inbox,
+    /// Newer versions that were announced or failed to install, by file and build.
+    tried: HashMap<(PathBuf, String), (Trouble, i64)>,
 }
 
 impl Worker {
@@ -88,7 +95,10 @@ impl Worker {
                     return;
                 }
                 Command::Dismiss => {}
-                Command::Retry => self.failed = None,
+                Command::Retry => {
+                    self.failed = None;
+                    self.tried.clear();
+                }
                 Command::RenewAll => {
                     let apps = self.memory(|memory| memory.apps.clone());
                     self.renew(apps);
@@ -100,11 +110,21 @@ impl Worker {
                         self.host.finish(false, format!("{error:#}"));
                     }
                 }
-                Command::Set(change) => self.memory(|memory| match change {
-                    Change::When(when) => memory.settings.when = when,
-                    Change::Alerts(alerts) => memory.settings.alerts = alerts,
-                    Change::Tray(tray) => memory.settings.tray = tray,
-                }),
+                Command::Set(change) => {
+                    // Look at waiting versions again under the new choice.
+                    self.tried.clear();
+                    self.memory(|memory| match change {
+                        Change::When(when) => memory.settings.when = when,
+                        Change::Alerts(alerts) => memory.settings.alerts = alerts,
+                        Change::Tray(tray) => memory.settings.tray = tray,
+                        Change::Updates { id, on } => {
+                            memory.settings.ask_first.retain(|a| *a != id);
+                            if !on {
+                                memory.settings.ask_first.push(id);
+                            }
+                        }
+                    })
+                }
                 Command::Forget(id) => self.forget(&id),
             }
             self.refresh();
@@ -166,6 +186,14 @@ impl Worker {
             state.apps = memory.apps.clone();
         });
 
+        // An update also starts a new seven days, so it goes before renewal.
+        let memory = if self.update(&memory) {
+            self.refresh();
+            self.memory(|memory| memory.clone())
+        } else {
+            memory
+        };
+
         let due = memory.due(now());
         if due.is_empty() {
             if self.failed.take().is_some() {
@@ -205,6 +233,82 @@ impl Worker {
         self.refresh();
     }
 
+    /// Installs newer versions found in Downloads\IPAs. A failure never holds up renewal, which
+    /// keeps using the version that is installed. True when it did something.
+    fn update(&mut self, memory: &renew::Memory) -> bool {
+        let Some(dir) = inbox::folder() else {
+            return false;
+        };
+        let ipas = self.inbox.look(&dir);
+        let mut worked = false;
+        for (app, ipa) in inbox::updates(&memory.apps, &ipas) {
+            let key = (ipa.path.clone(), ipa.build.clone());
+            let tried = self.tried.get(&key).copied();
+            if memory.settings.ask_first.contains(&app.source_id) {
+                if tried.is_none() {
+                    self.tried.insert(key, (Trouble::Other, now()));
+                    let alert = ready_alert(&app, &ipa);
+                    self.host
+                        .finish(true, format!("{}. {}", alert.title, alert.text));
+                    (self.host.publish)(Event::Alert(alert));
+                }
+                continue;
+            }
+            let wait = tried
+                .is_some_and(|(trouble, at)| (at..renew::next_try(trouble, at)).contains(&now()));
+            if wait || !self.present || self.store.account().ok().flatten().is_none() {
+                continue;
+            }
+            worked = true;
+            self.host
+                .begin(format!("Updating {} to {}", app.name, ipa.version), None);
+            match self.unattended(&ipa.path, Mode::Newer) {
+                Ok(now) => {
+                    self.tried.remove(&key);
+                    let title = format!("{} updated to {}", now.name, now.version);
+                    self.host.finish(true, format!("{title}."));
+                    (self.host.publish)(Event::Alert(Alert {
+                        title,
+                        text: format!("Build {} is on your iPhone. Its data was kept.", now.build),
+                        button: None,
+                    }));
+                }
+                Err(error) if matches!(install::stop(&error), Some(Stop::Gone)) => {
+                    self.gone(&app);
+                }
+                Err(error) => {
+                    let kind = install::trouble(&error);
+                    self.tried.insert(key, (kind, now()));
+                    let text = format!("{} was not updated: {error:#}", app.name);
+                    self.host.say(&text);
+                    // A missing iPhone or network passes by itself, so only the log says so.
+                    let told = tried.is_some_and(|(before, _)| before == kind);
+                    if !told && matches!(kind, Trouble::SignIn | Trouble::Other) {
+                        self.host.finish(false, text);
+                        (self.host.publish)(Event::Alert(Alert {
+                            title: format!("{} was not updated", app.name),
+                            text: format!("The version on your iPhone still works. {error:#}"),
+                            button: Some("Open"),
+                        }));
+                    }
+                }
+            }
+        }
+        worked
+    }
+
+    /// Stops renewing an app that was removed from the iPhone.
+    fn gone(&self, app: &App) {
+        self.forget(&app.id);
+        self.host.finish(
+            false,
+            format!(
+                "{} is no longer on your iPhone, so it won't be renewed any more.",
+                app.name
+            ),
+        );
+    }
+
     fn renew(&mut self, apps: Vec<App>) {
         let mut done = Vec::new();
         let mut failure = None;
@@ -219,14 +323,7 @@ impl Worker {
                     self.host
                         .say(&format!("{} was not renewed: {error:#}", app.name));
                     if matches!(install::stop(&error), Some(Stop::Gone)) {
-                        self.forget(&app.id);
-                        self.host.finish(
-                            false,
-                            format!(
-                                "{} is no longer on your iPhone, so it won't be renewed any more.",
-                                app.name
-                            ),
-                        );
+                        self.gone(app);
                         continue;
                     }
                     let only_this_app = install::trouble(&error) == Trouble::Other;
@@ -262,29 +359,34 @@ impl Worker {
     }
 
     fn renew_one(&self, app: &App) -> Result<()> {
+        let ipa = self.store.ipa(&app.source_id)?;
+        if !ipa.is_file() {
+            bail!("The saved IPA is missing. Choose its IPA again");
+        }
+        let mode = Mode::Renew {
+            expires: app.expires,
+        };
+        self.unattended(&ipa, mode)?;
+        Ok(())
+    }
+
+    /// Installs over the same app with nobody there to ask.
+    fn unattended(&self, ipa: &Path, mode: Mode) -> Result<App> {
         // Held by a command in a terminal: as harmless as a missing iPhone, so try again soon.
         let _lock = self
             .store
             .lock()
             .map_err(|e| Stop::Network(e.to_string()))?;
-        let ipa = self.store.ipa(&app.source_id)?;
-        if !ipa.is_file() {
-            bail!("The saved IPA is missing. Choose its IPA again");
-        }
         let host: SharedHost = self.host.clone();
-        let mode = Mode::Renew {
-            expires: app.expires,
-        };
         self.job(async {
             tokio::time::timeout(
                 RENEW_WITHIN,
-                install::install(&self.store, &host, &ipa, mode),
+                install::install(&self.store, &host, ipa, mode),
             )
             .await
             .map_err(|_| Stop::Phone("The iPhone went quiet for too long".into()))?
         })?
-        .context("Nothing was installed")?;
-        Ok(())
+        .context("Nothing was installed")
     }
 
     /// Shows the problem, and alerts when it is time to.
@@ -377,6 +479,14 @@ fn names(names: &[String]) -> String {
         [] => String::new(),
         [one] => one.clone(),
         [first @ .., last] => format!("{} and {last}", first.join(", ")),
+    }
+}
+
+fn ready_alert(app: &App, ipa: &Ipa) -> Alert {
+    Alert {
+        title: format!("{} {} is ready", app.name, ipa.version),
+        text: "Back up the app if you need to, then install it with Choose IPA.".into(),
+        button: Some("Open"),
     }
 }
 

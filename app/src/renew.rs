@@ -51,6 +51,8 @@ pub struct Settings {
     pub when: When,
     pub alerts: Alerts,
     pub tray: bool,
+    /// Source IDs of apps whose newer versions are only announced, not installed.
+    pub ask_first: Vec<String>,
 }
 
 impl Default for Settings {
@@ -59,6 +61,7 @@ impl Default for Settings {
             when: When::default(),
             alerts: Alerts::default(),
             tray: true,
+            ask_first: Vec::new(),
         }
     }
 }
@@ -257,5 +260,7 @@ mod tests {
         let m: Memory = serde_json::from_str(r#"{"apps":[]}"#).unwrap();
         assert!(m.settings.tray);
         assert_eq!(m.settings.when, When::Three);
+        let m: Memory = serde_json::from_str(r#"{"settings":{"tray":false}}"#).unwrap();
+        assert!(!m.settings.tray && m.settings.ask_first.is_empty());
     }
 }

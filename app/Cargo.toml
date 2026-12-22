@@ -18,6 +18,7 @@ anyhow = "1.0"
 rustls = { workspace = true, features = ["aws-lc-rs"] }
 dialoguer = "0.12"
 socket2 = "0.6"
+zip.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
@@ -34,5 +35,3 @@ tray-icon = { version = "0.28", default-features = false }
 rfd = { version = "0.18", default-features = false }
 tauri-winrt-notification = "0.8"
 
-[dev-dependencies]
-zip.workspace = true

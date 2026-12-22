@@ -174,8 +174,7 @@ async fn describe(phone: &plume_utils::Device) -> Result<()> {
 
 /// Offers the IPAs staged in Downloads\IPAs, newest first, or a typed path.
 fn pick_ipa() -> Result<PathBuf> {
-    let mut files: Vec<PathBuf> = std::env::var_os("USERPROFILE")
-        .map(|home| PathBuf::from(home).join("Downloads").join("IPAs"))
+    let mut files: Vec<PathBuf> = ipa_installer::inbox::folder()
         .and_then(|dir| std::fs::read_dir(dir).ok())
         .into_iter()
         .flatten()

@@ -25,7 +25,7 @@ use crate::install::is_ipa;
 use crate::renew::{self, DAY};
 use crate::store::Store;
 use crate::view::{Alert, Answer, Change, Command, Event, State};
-use crate::{choose_tls, now, worker};
+use crate::{choose_tls, inbox, now, worker};
 
 /// Must match `install.ps1`, which registers the name Windows shows on alerts.
 const APP_ID: &str = "IpaInstaller.App";
@@ -325,10 +325,7 @@ impl App {
             .set_title("Choose an IPA")
             .add_filter("iPhone app", &["ipa"])
             .set_parent(&page.window);
-        let staged = std::env::var_os("USERPROFILE")
-            .map(|home| PathBuf::from(home).join("Downloads").join("IPAs"))
-            .filter(|dir| dir.is_dir());
-        if let Some(dir) = staged {
+        if let Some(dir) = inbox::folder() {
             dialog = dialog.set_directory(dir);
         }
         let picked = dialog.pick_file();

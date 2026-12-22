@@ -81,6 +81,11 @@ pub fn unattended_stop(outcome: &Outcome, new_build: &str) -> Option<&'static st
     }
 }
 
+/// Whether `new` is a later build than `old`. Builds that are not numbers cannot be compared.
+pub fn is_newer(old: &str, new: &str) -> bool {
+    matches!((build_parts(old), build_parts(new)), (Some(old), Some(new)) if new > old)
+}
+
 fn build_parts(build: &str) -> Option<Vec<u64>> {
     build.split('.').map(|part| part.parse().ok()).collect()
 }

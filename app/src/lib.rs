@@ -4,6 +4,7 @@
 pub mod apple;
 pub mod direct;
 pub mod host;
+pub mod inbox;
 pub mod install;
 pub mod phone;
 pub mod plan;

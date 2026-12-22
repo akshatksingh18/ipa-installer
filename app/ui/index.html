@@ -205,10 +205,10 @@ function settings() {
   const pick = (label, key, value, options) => `<select aria-label="${label}" data-key="${key}">${options.map(([v, text]) => `<option value="${v}" ${v === String(value) ? 'selected' : ''}>${text}</option>`).join('')}</select>`;
   const s = S.settings, off = S.busy ? 'disabled' : '';
   return `<div>${row('Renew apps', s.when === 'daily' ? 'Signs in to Apple every day, so apps usually have 6 to 7 days left.' : 'Leaves three days to keep trying if the iPhone is away.', pick('Renew apps', 'when', s.when, [['three', 'At 3 days left'], ['daily', 'Every day']]))}
-    ${row('Alerts', 'Problems always alert you.', pick('Alerts', 'alerts', s.alerts, [['needed', 'Only problems'], ['every', 'Problems and renewals']]))}
+    ${row('Alerts', 'Problems and new versions always alert you.', pick('Alerts', 'alerts', s.alerts, [['needed', 'Only problems'], ['every', 'Problems and renewals']]))}
     ${row('Icon by the clock', 'Renewal runs either way, whenever the PC is awake.', pick('Icon by the clock', 'tray', s.tray, [['true', 'Show'], ['false', 'Hide']]))}
     ${row('Apple ID', S.account ? `${esc(S.account)}, signed in on this PC.` : 'Not signed in.', S.account ? `<button data-do="signout" ${off}>Sign out</button>` : '<button data-do="page-signin">Sign in</button>')}
-    ${S.apps.map(a => row(esc(a.name), forgetting === a.id ? 'It stays on your iPhone, but stops opening when it expires.' : `Version ${esc(a.version)} (build ${esc(a.build)}), renewed by this app.`, forgetting === a.id ? `<span class="actions"><button data-forget="${esc(a.id)}">Stop renewing</button><button data-do="keep">Keep</button></span>` : `<button data-ask-forget="${esc(a.id)}" ${off}>Stop renewing</button>`)).join('')}
+    ${S.apps.map(a => row(esc(a.name), forgetting === a.id ? 'It stays on your iPhone, but stops opening when it expires.' : `Version ${esc(a.version)} (build ${esc(a.build)}). New versions are found in Downloads\\IPAs.`, forgetting === a.id ? `<span class="actions"><button data-forget="${esc(a.id)}">Stop renewing</button><button data-do="keep">Keep</button></span>` : `<span class="actions"><select aria-label="New versions of ${esc(a.name)}" data-key="updates" data-id="${esc(a.source_id)}"><option value="on">Install new versions</option><option value="off" ${s.ask_first.includes(a.source_id) ? 'selected' : ''}>Only tell me</option></select><button data-ask-forget="${esc(a.id)}" ${off}>Stop renewing</button></span>`)).join('')}
     ${row('Saved app files', 'The last IPA of each app is kept, because renewing needs it.', '<button data-do="folder">Open folder</button>')}
     ${row('Quit', 'Closing the window keeps renewal running. Quitting stops it until you open the app again.', '<button data-do="quit">Quit</button>')}</div>`;
 }
@@ -230,7 +230,7 @@ function render(state) {
   else if (S.account) view = head('No apps yet', 'Choose an IPA to install it. Renewal starts by itself afterwards.', 'Choose IPA', 'choose');
   else view = head('Sign in to start', 'Signing in once lets this app install and renew your own iPhone apps.', 'Sign in', 'page-signin');
   put('view', view);
-  put('foot', ready && S.apps.length ? '<span class="small quiet">Drop an IPA here to install or update an app.</span><span class="actions"><button data-do="renew">Renew all now</button><button data-do="choose">Choose IPA</button></span>'
+  put('foot', ready && S.apps.length ? '<span class="small quiet">Drop an IPA here, or put a new version in Downloads\\IPAs.</span><span class="actions"><button data-do="renew">Renew all now</button><button data-do="choose">Choose IPA</button></span>'
     : page === 'apps' && S.busy?.next ? `<span class="small quiet">${esc(S.busy.next)} is next.</span>` : '');
 }
 
@@ -259,8 +259,8 @@ document.addEventListener('submit', event => {
   }
 });
 document.addEventListener('change', event => {
-  const key = event.target.dataset.key;
-  if (key) send({ do: 'set', change: { key, value: key === 'tray' ? event.target.value === 'true' : event.target.value } });
+  const { key, id } = event.target.dataset, value = event.target.value;
+  if (key) send({ do: 'set', change: { key, value: key === 'tray' ? value === 'true' : key === 'updates' ? { id, on: value === 'on' } : value } });
 });
 // Days pass while the window is open.
 setInterval(() => render(), 60000);

@@ -58,6 +58,8 @@ pub enum Mode {
     Ask,
     /// Asks nothing. Anything a person should decide stops it instead.
     Update,
+    /// Like `Update`, for a newer version of an app that is kept renewed.
+    Newer,
     /// Like `Update`, and must also gain time over the expiry known before.
     Renew { expires: i64 },
 }
@@ -94,7 +96,7 @@ pub async fn install(
     let id = plan::signed_id(&package.source_id, &account.team_id);
     let outcome = plan::outcome(&package.source_id, &id, &apps);
     if !asks {
-        if matches!(mode, Mode::Renew { .. }) && outcome == Outcome::New {
+        if mode != Mode::Update && outcome == Outcome::New {
             return Err(Stop::Gone.into());
         }
         if let Some(reason) = plan::unattended_stop(&outcome, &package.build) {
