@@ -120,7 +120,8 @@ const dayIndex = (seconds, from) => Math.round((midnight(seconds) - from) / DAY 
 const daysLeft = expires => expires <= now() ? 0 : Math.ceil((expires - now()) / DAY);
 // A locked iPhone leaves the Wi-Fi for minutes at a time, so say when it was last there.
 const quiet = () => {
-  const minutes = S.seen ? Math.max(0, Math.floor((Date.now() / 1000 - S.seen) / 60)) : Infinity;
+  const minutes = Math.max(0, Math.floor((Date.now() / 1000 - S.seen) / 60));
+  if (!S.seen) return 'Looking for iPhone';
   return minutes < 1 ? 'iPhone asleep, seen just now' : minutes < 60 ? `iPhone asleep, seen ${minutes} min ago` : 'iPhone not found';
 };
 const leftText = n => n === 0 ? 'Expired' : n === 1 ? '1 day left' : `${n} days left`;

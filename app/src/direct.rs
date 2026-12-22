@@ -61,7 +61,7 @@ pub async fn search() -> Vec<(Trusted, IpAddr)> {
 
 /// Connects to an iPhone that `search` found, making sure it is the one that trusts this PC.
 pub async fn connect(phone: Trusted, address: IpAddr) -> Result<Device> {
-    let direct = Direct::new(address, phone.pairing);
+    let mut direct = Direct::new(address, phone.pairing);
     let open = async {
         let mut lockdown = LockdownClient::connect(&direct.provider("ipa-installer")).await?;
         lockdown.start_session(direct.pairing()).await?;
@@ -80,6 +80,9 @@ pub async fn connect(phone: Trusted, address: IpAddr) -> Result<Device> {
     if text("UniqueDeviceID") != phone.udid {
         bail!("Another iPhone answered");
     }
+    tokio::time::timeout(ANSWER, direct.keep_alive())
+        .await
+        .context("The iPhone did not answer over Wi-Fi")??;
     Ok(Device {
         name: text("DeviceName").to_string(),
         udid: phone.udid,

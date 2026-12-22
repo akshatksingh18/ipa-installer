@@ -1,7 +1,7 @@
 //! The one way an app reaches the iPhone, shared by every command, the window and renewal.
 
 use std::fmt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -78,7 +78,7 @@ pub async fn install(
     let host = &host;
 
     host.step(Step::Phone);
-    let (phone, apps) = find_phone(host.as_ref()).await?;
+    let (mut phone, apps) = find_phone(host.as_ref()).await?;
     let package = Staged::open(ipa)?;
     host.say(&package.label());
 
@@ -177,17 +177,17 @@ pub async fn install(
     host.say("Signed.");
 
     host.step(Step::Send);
-    let progress = host.clone();
-    phone
-        .install_app(bundle.bundle_dir(), move |percent| {
-            progress.percent(percent);
-            async {}
-        })
-        .await
-        .map_err(explain_install)?;
+    send(host, &mut phone, bundle.bundle_dir()).await?;
 
     host.step(Step::Confirm);
-    let now = phone::installed_apps(&phone).await?;
+    let now = match phone::installed_apps(&phone).await {
+        Ok(now) => now,
+        Err(_) => {
+            let found = find_again(host.as_ref(), &phone).await?;
+            phone = found.0;
+            found.1
+        }
+    };
     let app = now
         .iter()
         .find(|a| a.id == id)
@@ -261,47 +261,90 @@ fn remember(store: &Store, ipa: &Path, app: &App) -> Result<()> {
     store.save_memory(&memory)
 }
 
+/// Finds the iPhone and lists its apps, giving a sleeping one a minute to come back.
 pub async fn find_phone(host: &dyn Host) -> Result<(Device, Vec<InstalledApp>)> {
     let start = Instant::now();
     let mut told = false;
-    let mut phones = loop {
-        let phones = phone::connected()
+    loop {
+        let mut phones = phone::connected()
             .await
             .map_err(|e| Stop::Phone(format!("{e:#}")))?;
-        if !phones.is_empty() || start.elapsed() >= WAKE_WITHIN {
-            break phones;
+        // Only a single iPhone on Wi-Fi is worth waiting for: a cable does not drop.
+        let mut wait = phones.is_empty();
+        let phone = match phones.len() {
+            0 => None,
+            1 => {
+                wait = !phone::is_on_cable(&phones[0]);
+                Some(phones.remove(0))
+            }
+            _ => {
+                let names: Vec<String> = phones.iter().map(|p| p.to_string()).collect();
+                Some(phones.remove(host.choose("Which iPhone?", &names)?))
+            }
+        };
+        let problem = match phone {
+            None => "No iPhone found. Unlock it on this Wi-Fi, or plug it in".to_string(),
+            Some(phone) => match phone::installed_apps(&phone).await {
+                Ok(apps) => {
+                    let how = if phone::is_on_cable(&phone) {
+                        "cable"
+                    } else {
+                        "Wi-Fi"
+                    };
+                    host.say(&format!("Connected by {how}."));
+                    return Ok((phone, apps));
+                }
+                Err(error) => format!("{error:#}"),
+            },
+        };
+        if !wait || start.elapsed() >= WAKE_WITHIN {
+            return Err(Stop::Phone(problem).into());
         }
         if !told {
             host.say("Waiting for the iPhone. If it is locked, unlock it.");
             told = true;
         }
         tokio::time::sleep(Duration::from_secs(1)).await;
-    };
-    let phone = match phones.len() {
-        0 => {
-            return Err(Stop::Phone(
-                "No iPhone found. Unlock it on this Wi-Fi, or plug it in".into(),
-            )
-            .into());
-        }
-        1 => phones.remove(0),
-        _ => {
-            let names: Vec<String> = phones.iter().map(|p| p.to_string()).collect();
-            phones.remove(host.choose("Which iPhone?", &names)?)
-        }
-    };
-    let apps = phone::installed_apps(&phone)
-        .await
-        .map_err(|e| Stop::Phone(format!("{e:#}")))?;
-    host.say(&format!(
-        "Connected by {}.",
-        if phone::is_on_cable(&phone) {
-            "cable"
-        } else {
-            "Wi-Fi"
-        }
-    ));
+    }
+}
+
+/// Finds the same iPhone again after it went quiet.
+async fn find_again(host: &dyn Host, before: &Device) -> Result<(Device, Vec<InstalledApp>)> {
+    let (phone, apps) = find_phone(host).await?;
+    if phone.udid != before.udid {
+        return Err(Stop::Phone("Another iPhone answered".into()).into());
+    }
     Ok((phone, apps))
+}
+
+/// Sends the signed app, starting over when a sleeping iPhone drops the connection.
+async fn send(host: &SharedHost, phone: &mut Device, app: &PathBuf) -> Result<()> {
+    let mut tries = 1;
+    loop {
+        let progress = host.clone();
+        let sent = phone
+            .install_app(app, move |percent| {
+                progress.percent(percent);
+                async {}
+            })
+            .await;
+        match sent {
+            Ok(()) => return Ok(()),
+            Err(error) if dropped(&error) && tries < 3 => {
+                host.say("The iPhone went quiet. Sending the app again.");
+                *phone = find_again(host.as_ref(), phone).await?.0;
+                tries += 1;
+            }
+            Err(error) => return Err(explain_install(error)),
+        }
+    }
+}
+
+fn dropped(error: &plume_utils::Error) -> bool {
+    matches!(
+        error,
+        plume_utils::Error::Idevice(idevice::IdeviceError::Socket(_))
+    )
 }
 
 fn review(package: &Staged, outcome: &Outcome, apps: &[InstalledApp]) -> Review {
@@ -370,6 +413,12 @@ pub async fn test_sign(ipa: &Path) -> Result<()> {
 }
 
 fn explain_install(error: plume_utils::Error) -> anyhow::Error {
+    if dropped(&error) {
+        return Stop::Phone(format!(
+            "The iPhone went quiet while receiving the app ({error})"
+        ))
+        .into();
+    }
     let text = error.to_string();
     let error = anyhow!(error);
     if text.contains("maximum number") || text.contains("MaximumNumber") {

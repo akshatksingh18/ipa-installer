@@ -1,8 +1,10 @@
 use std::fmt;
 use std::net::IpAddr;
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 
 use idevice::core_device_proxy::CoreDeviceProxy;
+use idevice::heartbeat::HeartbeatClient;
 use idevice::installation_proxy::InstallationProxyClient;
 use idevice::lockdown::LockdownClient;
 use idevice::misagent::MisagentClient;
@@ -21,6 +23,7 @@ use idevice::afc::opcode::AfcFopenMode;
 use idevice::house_arrest::HouseArrestClient;
 use idevice::usbmuxd::UsbmuxdConnection;
 use plist::Value;
+use tokio::task::JoinHandle;
 
 pub const CONNECTION_LABEL: &str = "plume_info";
 pub const INSTALLATION_LABEL: &str = "plume_install";
@@ -42,11 +45,42 @@ macro_rules! get_dict_string {
 pub struct Direct {
     address: IpAddr,
     pairing: PairingFile,
+    heartbeat: Option<Arc<Heartbeat>>,
+}
+
+/// Answers the device's "still there?" messages until dropped. Without this iOS closes every
+/// connection made over Wi-Fi.
+struct Heartbeat(JoinHandle<()>);
+
+impl Drop for Heartbeat {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
 }
 
 impl Direct {
     pub fn new(address: IpAddr, pairing: PairingFile) -> Self {
-        Direct { address, pairing }
+        Direct {
+            address,
+            pairing,
+            heartbeat: None,
+        }
+    }
+
+    /// Starts answering the device, so that connections to it stay open.
+    pub async fn keep_alive(&mut self) -> Result<(), Error> {
+        let mut client = HeartbeatClient::connect(&self.provider(CONNECTION_LABEL)).await?;
+        let task = tokio::spawn(async move {
+            let mut wait = 15;
+            while let Ok(interval) = client.get_marco(wait).await {
+                if client.send_polo().await.is_err() {
+                    break;
+                }
+                wait = interval + 5;
+            }
+        });
+        self.heartbeat = Some(Arc::new(Heartbeat(task)));
+        Ok(())
     }
 
     pub fn pairing(&self) -> &PairingFile {
