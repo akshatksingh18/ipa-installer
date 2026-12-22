@@ -17,6 +17,7 @@ use crate::{apple, direct};
 
 const LABEL: &str = "ipa-installer";
 const ANSWER: Duration = Duration::from_secs(15);
+const LIST: Duration = Duration::from_secs(30);
 
 /// Connected iPhones, one entry each, preferring the cable over Wi-Fi. When Apple's device service
 /// has none that answers, looks for a trusted one on the Wi-Fi itself.
@@ -83,10 +84,16 @@ pub fn is_on_cable(phone: &Device) -> bool {
 
 pub async fn installed_apps(phone: &Device) -> Result<Vec<InstalledApp>> {
     let provider = phone.provider(LABEL)?;
-    let mut proxy = InstallationProxyClient::connect(&*provider)
+    let ask = async {
+        let mut proxy = InstallationProxyClient::connect(&*provider)
+            .await
+            .context("Could not open the iPhone. Unlock it and tap Trust if it asks")?;
+        anyhow::Ok(proxy.get_apps(Some("User"), None).await?)
+    };
+    // An iPhone that falls asleep says nothing, so do not wait for it forever.
+    let apps = tokio::time::timeout(LIST, ask)
         .await
-        .context("Could not open the iPhone. Unlock it and tap Trust if it asks")?;
-    let apps = proxy.get_apps(Some("User"), None).await?;
+        .context("The iPhone went quiet")??;
 
     Ok(apps
         .into_iter()
@@ -118,8 +125,11 @@ pub async fn installed_apps(phone: &Device) -> Result<Vec<InstalledApp>> {
 /// Whether Developer Mode is on, or `None` when the phone will not say.
 pub async fn developer_mode(phone: &Device) -> Option<bool> {
     let provider = phone.provider(LABEL).ok()?;
-    let mut amfi = AmfiClient::connect(&*provider).await.ok()?;
-    amfi.get_developer_mode_status().await.ok()
+    let ask = async {
+        let mut amfi = AmfiClient::connect(&*provider).await.ok()?;
+        amfi.get_developer_mode_status().await.ok()
+    };
+    tokio::time::timeout(ANSWER, ask).await.ok().flatten()
 }
 
 /// How an iPhone is connected, without opening it: "cable", "wifi" or "none".
@@ -140,10 +150,10 @@ pub async fn presence() -> &'static str {
 /// When each sideloaded app stops opening, by app ID, read from the permission files on the iPhone.
 pub async fn expiries(phone: &Device) -> Result<HashMap<String, i64>> {
     let provider = phone.provider(LABEL)?;
-    let profiles = MisagentClient::connect(&*provider)
-        .await?
-        .copy_all()
-        .await?;
+    let read = async { MisagentClient::connect(&*provider).await?.copy_all().await };
+    let profiles = tokio::time::timeout(LIST, read)
+        .await
+        .context("The iPhone went quiet")??;
 
     let mut expiries = HashMap::new();
     for profile in profiles {

@@ -281,7 +281,7 @@ impl Worker {
                 install::install(&self.store, &host, &ipa, mode),
             )
             .await
-            .context("It took too long")?
+            .map_err(|_| Stop::Phone("The iPhone went quiet for too long".into()))?
         })?
         .context("Nothing was installed")?;
         Ok(())
