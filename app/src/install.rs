@@ -15,8 +15,8 @@ use crate::renew::{App, HOUR, Trouble};
 use crate::store::Store;
 use crate::{apple, phone, plan};
 
-/// How long to wait for a locked iPhone to come back to the Wi-Fi.
-const WAKE_WITHIN: Duration = Duration::from_secs(60);
+/// How long to wait for a locked iPhone to come back to the Wi-Fi. It can be away for two minutes.
+const WAKE_WITHIN: Duration = Duration::from_secs(4 * 60);
 
 /// A failure with a known cause, so renewal knows when to try again.
 #[derive(Debug)]
@@ -261,7 +261,7 @@ fn remember(store: &Store, ipa: &Path, app: &App) -> Result<()> {
     store.save_memory(&memory)
 }
 
-/// Finds the iPhone and lists its apps, giving a sleeping one a minute to come back.
+/// Finds the iPhone and lists its apps, giving a sleeping one time to come back.
 pub async fn find_phone(host: &dyn Host) -> Result<(Device, Vec<InstalledApp>)> {
     let start = Instant::now();
     let mut told = false;
