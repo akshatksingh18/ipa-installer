@@ -239,7 +239,7 @@ function files() {
   const title = {
     failed: () => [one ? `${fileName(first)} didn’t install` : `${same.length} new versions didn’t install`, 'It tries again by itself. The version on your iPhone still works.'],
     ask: () => [one ? `${fileName(first)} is waiting for you` : `${same.length} new versions are waiting for you`, 'You asked to be told first. Install when you’re ready.'],
-    waiting: () => [one ? `${fileName(first)} is ready` : `${same.length} new versions are ready`, `Installs by itself ${waits()}.`],
+    waiting: () => [one ? `${fileName(first)} is ready` : `${same.length} new versions are ready`, `${one ? 'Installs by itself' : 'They install by themselves'} ${waits()}.`],
     new: () => [one ? `${first.app ?? 'One app'} isn’t set up yet` : `${same.length} files aren’t set up yet`, 'Install an app once. After that, new versions install by themselves.'],
   }[first.status]?.() ?? [same.length === S.files.length && first.status === 'installed' ? 'All files are installed' : 'Nothing to install', 'Nothing for you to do.'];
   return head(...title) + `<ul class="files">${S.files.map(f => {

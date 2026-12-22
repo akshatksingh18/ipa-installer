@@ -45,7 +45,9 @@ Put a newer IPA of an app that is kept renewed in `Downloads\IPAs`; the window i
 old one, usually within a minute of the iPhone being reachable, and alerts when it is done. The build
 number must be higher than the installed one. Other files, new apps and older builds are ignored. A
 failed update is retried like a renewal and never holds renewal up. Each app has a switch in
-Settings: "Install new versions", or "Only tell me" to be alerted and use Choose IPA instead.
+Settings: "Install new versions", or "Only tell me" to be alerted and install it from the Files page.
+Files are matched by the bundle ID inside them, never by name; the Files page lists each one with its
+app and what happens to it.
 `install.ps1` also puts a shortcut to the app in that folder.
 
 ## Data

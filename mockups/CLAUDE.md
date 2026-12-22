@@ -4,7 +4,8 @@ Full pages with sample data and switchable options that Akshat picks from before
 Open each file in a browser.
 
 **Status:** `window.html` is decided: A for all four (calendar, renew at 3 days left, alerts only for
-problems, tray icon shown). `files.html` waits for Akshat's pick; A, the Files page, is recommended.
+problems, tray icon shown). `files.html` is decided: A, the Files page (Akshat left the pick to
+the agent).
 
 ## Files
 
