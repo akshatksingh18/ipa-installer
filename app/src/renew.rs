@@ -123,6 +123,11 @@ pub fn next_try(trouble: Trouble, failed_at: i64) -> i64 {
     }
 }
 
+/// Whether an iPhone that does not answer is probably just asleep, which is no problem yet.
+pub fn asleep(seen: i64, now: i64) -> bool {
+    (0..HOUR).contains(&(now - seen))
+}
+
 /// Whether to show a Windows alert. The first day of retries is silent: it usually fixes itself.
 pub fn should_alert(
     trouble: Trouble,
@@ -208,6 +213,14 @@ mod tests {
         assert_eq!(next_try(Trouble::Phone, NOW), NOW + 600);
         assert_eq!(next_try(Trouble::Other, NOW), NOW + 3 * HOUR);
         assert_eq!(next_try(Trouble::SignIn, NOW), NOW + 12 * HOUR);
+    }
+
+    #[test]
+    fn a_quiet_iphone_is_missing_after_an_hour() {
+        assert!(asleep(NOW, NOW));
+        assert!(asleep(NOW - HOUR + 1, NOW));
+        assert!(!asleep(NOW - HOUR, NOW));
+        assert!(!asleep(NOW + DAY, NOW));
     }
 
     #[test]

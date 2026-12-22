@@ -15,6 +15,8 @@ pub struct State {
     pub lead_days: i64,
     /// "cable", "wifi" or "none".
     pub phone: &'static str,
+    /// When the iPhone last answered, in seconds since 1970.
+    pub seen: Option<i64>,
     pub account: Option<String>,
     pub busy: Option<Busy>,
     pub ask: Option<Ask>,

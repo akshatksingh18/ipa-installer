@@ -23,6 +23,8 @@ use crate::view::{
 use crate::{apple, now, phone};
 
 const LOOK_EVERY: Duration = Duration::from_secs(60);
+/// A locked iPhone leaves the Wi-Fi and is back for only about half a minute at a time.
+const LOOK_AGAIN: Duration = Duration::from_secs(5);
 const ANSWER_WITHIN: Duration = Duration::from_secs(10 * 60);
 const RENEW_WITHIN: Duration = Duration::from_secs(20 * 60);
 const LOG_LIMIT: u64 = 256 * 1024;
@@ -46,6 +48,8 @@ pub fn start(commands: Receiver<Command>, answers: Receiver<Answer>, publish: Pu
                 runtime,
                 host,
                 failed: None,
+                seen: now(),
+                present: false,
             }
             .run(&commands),
             Err(error) => host.finish(false, format!("{error:#}")),
@@ -59,6 +63,9 @@ struct Worker {
     host: Arc<WindowHost>,
     /// The last renewal failure and when it happened.
     failed: Option<(Trouble, i64)>,
+    /// When the iPhone last answered, or when this started.
+    seen: i64,
+    present: bool,
 }
 
 impl Worker {
@@ -67,7 +74,8 @@ impl Worker {
         self.refresh();
         loop {
             self.look();
-            let command = match commands.recv_timeout(LOOK_EVERY) {
+            let pause = if self.present { LOOK_EVERY } else { LOOK_AGAIN };
+            let command = match commands.recv_timeout(pause) {
                 Ok(command) => command,
                 Err(RecvTimeoutError::Timeout) => continue,
                 Err(RecvTimeoutError::Disconnected) => return,
@@ -146,8 +154,15 @@ impl Worker {
         // added an app.
         let memory = self.memory(|memory| memory.clone());
         let mut before = seen;
+        self.present = seen != "none";
+        if self.present {
+            self.seen = now();
+        }
         self.host.change(|state| {
             before = std::mem::replace(&mut state.phone, seen);
+            if seen != "none" {
+                state.seen = Some(now());
+            }
             state.apps = memory.apps.clone();
         });
 
@@ -162,7 +177,7 @@ impl Worker {
             let phone_is_back = trouble == Trouble::Phone && before == "none" && seen != "none";
             now() < renew::next_try(trouble, at) && now() >= at && !phone_is_back
         });
-        if wait {
+        if wait || (!self.present && renew::asleep(self.seen, now())) {
             return;
         }
         // Another tool may have renewed an app already; the iPhone knows.

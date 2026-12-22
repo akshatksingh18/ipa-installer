@@ -3,6 +3,7 @@
 use std::fmt;
 use std::path::Path;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
 use plume_core::MachO;
@@ -13,6 +14,9 @@ use crate::plan::{InstalledApp, Outcome};
 use crate::renew::{App, HOUR, Trouble};
 use crate::store::Store;
 use crate::{apple, phone, plan};
+
+/// How long to wait for a locked iPhone to come back to the Wi-Fi.
+const WAKE_WITHIN: Duration = Duration::from_secs(60);
 
 /// A failure with a known cause, so renewal knows when to try again.
 #[derive(Debug)]
@@ -258,9 +262,21 @@ fn remember(store: &Store, ipa: &Path, app: &App) -> Result<()> {
 }
 
 pub async fn find_phone(host: &dyn Host) -> Result<(Device, Vec<InstalledApp>)> {
-    let mut phones = phone::connected()
-        .await
-        .map_err(|e| Stop::Phone(format!("{e:#}")))?;
+    let start = Instant::now();
+    let mut told = false;
+    let mut phones = loop {
+        let phones = phone::connected()
+            .await
+            .map_err(|e| Stop::Phone(format!("{e:#}")))?;
+        if !phones.is_empty() || start.elapsed() >= WAKE_WITHIN {
+            break phones;
+        }
+        if !told {
+            host.say("Waiting for the iPhone. If it is locked, unlock it.");
+            told = true;
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    };
     let phone = match phones.len() {
         0 => {
             return Err(Stop::Phone(

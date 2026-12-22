@@ -28,12 +28,13 @@ copy, and whether Apple allowed Apple Health.
 
 ## Renewal
 
-Every minute the window looks for the iPhone. If Apple's device service has not noticed it, the app asks
+A locked iPhone leaves the Wi-Fi and comes back for only about half a minute at a time, so the window
+looks every few seconds while it is away and every minute while it is there. If Apple's device service has not noticed it, the app asks
 for it on the Wi-Fi itself and connects directly, with the trust record in `C:\ProgramData\Apple\Lockdown`.
 Both must be on the same network, and Wi-Fi sync must be on for the iPhone. An app is due at 3 days left (or 6, with "Every day");
 its saved IPA is signed again and installed over itself. The expiry is read from the iPhone first, so
-an app another tool renewed is skipped. After a failure it tries again: iPhone missing 10 minutes (or
-as soon as it is back), no internet 30 minutes, refused by Apple or the iPhone 3 hours, sign-in needed
+an app another tool renewed is skipped. After a failure it tries again: iPhone missing for an hour
+(tried as soon as it is back), no internet 30 minutes, refused by Apple or the iPhone 3 hours, sign-in needed
 12 hours. Alerts come at once for a sign-in, otherwise at 2 days left, at most about once a day.
 `log.txt` in the data folder shows what happened. Windows' Do Not Disturb hides the alert banner; the
 alert then waits in the notification centre.

@@ -118,6 +118,11 @@ const now = () => Date.now() / 1000;
 const midnight = seconds => new Date(seconds * 1000).setHours(0, 0, 0, 0);
 const dayIndex = (seconds, from) => Math.round((midnight(seconds) - from) / DAY / 1000);
 const daysLeft = expires => expires <= now() ? 0 : Math.ceil((expires - now()) / DAY);
+// A locked iPhone leaves the Wi-Fi for minutes at a time, so say when it was last there.
+const quiet = () => {
+  const minutes = S.seen ? Math.max(0, Math.floor((Date.now() / 1000 - S.seen) / 60)) : Infinity;
+  return minutes < 1 ? 'iPhone asleep, seen just now' : minutes < 60 ? `iPhone asleep, seen ${minutes} min ago` : 'iPhone not found';
+};
 const leftText = n => n === 0 ? 'Expired' : n === 1 ? '1 day left' : `${n} days left`;
 const weekday = seconds => new Date(seconds * 1000).toLocaleDateString('en-US', { weekday: 'long' });
 const fullDay = seconds => new Date(seconds * 1000).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
@@ -155,7 +160,7 @@ function calendar() {
   return `<div><div class="cal"><span class="corner"></span>${titles}${rows}</div><p class="key" style="margin-top:.9rem"><span><b></b>App works</span><span><b class="m"></b>Renews by itself</span></p></div>`;
 }
 
-const STEPS = [['phone', 'Find the iPhone'], ['apple', 'Check with Apple'], ['sign', 'Sign the app'], ['send', 'Send to iPhone'], ['confirm', 'Confirm on iPhone']];
+const STEPS = [['phone', 'Find the iPhone (unlock it if this waits)'], ['apple', 'Check with Apple'], ['sign', 'Sign the app'], ['send', 'Send to iPhone'], ['confirm', 'Confirm on iPhone']];
 function steps() {
   const at = STEPS.findIndex(([key]) => key === S.busy.step);
   return `<ul class="steps">${STEPS.map(([, label], i) => `<li class="${i > at ? 'quiet' : ''}"><span>${label}</span><span>${i < at ? 'Done' : i > at ? '' : S.busy.step === 'send' ? `${S.busy.percent}%` : 'Now'}</span></li>`).join('')}</ul>`;
@@ -212,7 +217,7 @@ function render(state) {
   if (!S) return;
   if (page === 'signin' && S.message?.ok) page = 'apps';
   document.querySelectorAll('[data-page]').forEach(b => b.dataset.page === page ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
-  document.getElementById('phone').textContent = { cable: 'iPhone on cable', wifi: 'iPhone on Wi-Fi' }[S.phone] ?? 'iPhone not found';
+  document.getElementById('phone').textContent = { cable: 'iPhone on cable', wifi: 'iPhone on Wi-Fi' }[S.phone] ?? quiet();
   put('banner', S.message ? `<div class="banner ${S.message.ok ? '' : 'bad'}"><p>${esc(S.message.text)}</p><button data-do="dismiss">OK</button></div>` : '');
   const working = S.busy || S.ask, ready = page === 'apps' && !working;
   let view;
