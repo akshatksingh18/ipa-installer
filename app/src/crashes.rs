@@ -36,9 +36,8 @@ struct FirstLine {
 /// Saves the reports that are not in `dir` yet, and says what they are about.
 pub async fn collect(phone: &Device, apps: &[InstalledApp], dir: &Path) -> Result<Vec<Crash>> {
     let mut afc = phone::crash_files(phone).await?;
-    let names = afc
-        .list_dir("/")
-        .await
+    let names = phone::step(afc.list_dir("/"))
+        .await?
         .context("The iPhone did not list its crash reports")?;
     let mut crashes = Vec::new();
     for name in names {
@@ -46,8 +45,11 @@ pub async fn collect(phone: &Device, apps: &[InstalledApp], dir: &Path) -> Resul
         if !apps.iter().any(|app| is_report(&name, &app.program)) || path.exists() {
             continue;
         }
-        let Some(bytes) = phone::read_file(&mut afc, &format!("/{name}"), LIMIT).await? else {
-            continue;
+        let bytes = match phone::read_file(&mut afc, &format!("/{name}"), LIMIT).await {
+            Ok(Some(bytes)) => bytes,
+            Ok(None) => continue,
+            // The saved ones must still be told about. The rest comes next time.
+            Err(_) => break,
         };
         if let Some(crash) = read(&bytes).filter(|c| apps.iter().any(|a| a.id == c.id)) {
             std::fs::create_dir_all(dir)?;

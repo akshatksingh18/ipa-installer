@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use idevice::afc::AfcClient;
 use idevice::afc::opcode::AfcFopenMode;
 use idevice::amfi::AmfiClient;
@@ -203,25 +203,34 @@ pub async fn crash_files(phone: &Device) -> Result<AfcClient> {
     Ok(client.to_afc_client())
 }
 
+/// One step of reading files. An iPhone that fell asleep gives no error, only silence.
+/// `None` when the iPhone refuses this one file or folder.
+pub async fn step<T>(work: impl Future<Output = Result<T, IdeviceError>>) -> Result<Option<T>> {
+    match tokio::time::timeout(LIST, work).await {
+        Ok(Ok(value)) => Ok(Some(value)),
+        Ok(Err(IdeviceError::Afc(_))) => Ok(None),
+        Ok(Err(error)) => Err(error).context("The iPhone went quiet"),
+        Err(_) => bail!("The iPhone went quiet"),
+    }
+}
+
 /// Reads a file. `None` when it cannot be opened or holds more than `limit`.
 pub async fn read_file(afc: &mut AfcClient, path: &str, limit: usize) -> Result<Option<Vec<u8>>> {
-    let mut file = match afc.open(path, AfcFopenMode::RdOnly).await {
-        Ok(file) => file,
-        Err(IdeviceError::Afc(_)) => return Ok(None),
-        Err(error) => return Err(error).context("The iPhone went quiet"),
+    let Some(mut file) = step(afc.open(path, AfcFopenMode::RdOnly)).await? else {
+        return Ok(None);
     };
     let mut bytes = Vec::new();
     let mut part = vec![0; 1024 * 1024];
     loop {
-        let count = file
-            .read(&mut part)
+        let count = tokio::time::timeout(LIST, file.read(&mut part))
             .await
+            .context("The iPhone went quiet")?
             .context("The iPhone stopped sending a file")?;
         bytes.extend_from_slice(&part[..count]);
         if count == 0 || bytes.len() > limit {
             break;
         }
     }
-    file.close().await.ok();
+    tokio::time::timeout(ANSWER, file.close()).await.ok();
     Ok((bytes.len() <= limit).then_some(bytes))
 }

@@ -3,8 +3,7 @@
 
 use std::io::{Cursor, Write};
 
-use anyhow::{Context, Result, bail};
-use idevice::IdeviceError;
+use anyhow::{Result, bail};
 use plume_utils::Device;
 use zip::ZipWriter;
 use zip::write::SimpleFileOptions;
@@ -53,26 +52,18 @@ pub async fn copy(phone: &Device, id: &str) -> Result<(Vec<u8>, Copied)> {
     let mut copied = Copied::default();
     let mut folders: Vec<String> = FOLDERS.map(String::from).to_vec();
     while let Some(folder) = folders.pop() {
-        let names = match afc.list_dir(folder.as_str()).await {
-            Ok(names) => names,
-            Err(IdeviceError::Afc(_)) => {
-                copied.left_out += 1;
-                continue;
-            }
-            Err(error) => return Err(error).context("The iPhone went quiet"),
+        let Some(names) = phone::step(afc.list_dir(folder.as_str())).await? else {
+            copied.left_out += 1;
+            continue;
         };
         for name in names {
             let path = format!("{folder}/{name}");
             if name == "." || name == ".." || path == SKIPPED {
                 continue;
             }
-            let info = match afc.get_file_info(path.as_str()).await {
-                Ok(info) => info,
-                Err(IdeviceError::Afc(_)) => {
-                    copied.left_out += 1;
-                    continue;
-                }
-                Err(error) => return Err(error).context("The iPhone went quiet"),
+            let Some(info) = phone::step(afc.get_file_info(path.as_str())).await? else {
+                copied.left_out += 1;
+                continue;
             };
             match info.st_ifmt.as_str() {
                 "S_IFDIR" => folders.push(path),

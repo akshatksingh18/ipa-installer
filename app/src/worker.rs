@@ -992,10 +992,9 @@ impl Worker {
             Some(id)
         });
         let Some(id) = source else { return };
-        for ipa in [self.store.ipa(&id), self.store.previous_ipa(&id)] {
-            if let Ok(ipa) = ipa {
-                std::fs::remove_file(ipa).ok();
-            }
+        let ipas = [self.store.ipa(&id), self.store.previous_ipa(&id)];
+        for ipa in ipas.into_iter().flatten() {
+            std::fs::remove_file(ipa).ok();
         }
     }
 }

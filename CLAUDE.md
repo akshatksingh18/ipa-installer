@@ -18,7 +18,7 @@ FlowState) and asks about a backup before a FlowState update. Keep Impactor and 
 - `setup.md` — read before building, running or changing CI: commands, data locations, sources.
 - `app/` — our code; `build.rs` stops Windows asking for administrator rights. In `app/src/`:
   `install.rs` is the one install flow, `plan.rs` and `renew.rs` the tested decisions, `phone.rs` the
-  iPhone, `direct.rs` finds it on Wi-Fi without Apple's device service, `inbox.rs` matches the IPAs in `Downloads\IPAs` to apps and finds newer ones, `github.rs` downloads new builds there (read-only, through `gh`), `apple.rs` sign-in and certificates, `store.rs` encrypted storage, `host.rs` how the flow
+  iPhone, `direct.rs` finds it on Wi-Fi without Apple's device service, `inbox.rs` matches the IPAs in `Downloads\IPAs` to apps and finds newer ones, `copy.rs` saves an app's data, `crashes.rs` collects crash reports, `github.rs` downloads new builds there (read-only, through `gh`), `apple.rs` sign-in and certificates, `store.rs` encrypted storage, `host.rs` how the flow
   asks a person, `main.rs` the commands. `worker.rs` renews in the background, `view.rs` is what it
   and the window exchange, `window.rs` the window, tray icon and alerts
   (`bin/ipa-installer-app.rs` starts it). `app/ui/` holds the page and the icon with its script.
@@ -35,6 +35,9 @@ FlowState) and asks about a backup before a FlowState update. Keep Impactor and 
   turn on the engine's debug logs with a real account: they include Apple's replies.
 - Until renewal is proven, update FlowState only after Akshat has backed it up and agreed. Its
   Settings switch stays on "Only tell me" until then.
+- A copy of an app's data stays in the encrypted data folder: never log what it holds, and write it out
+  only with `export`, outside this repository.
+- Work on the iPhone's files runs through `worker::reading`; see its comment.
 - Keep the signed ID rule `<bundle id>.<team id>`. Installing over an existing app and keeping its
   data depends on it.
 - List any change under `engine/` in `engine/README.md`, and keep the licence files.

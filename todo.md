@@ -14,11 +14,18 @@
 
 ## Later
 
+- Put a saved copy of an app's data back on the iPhone. The most useful next addition, and the
+  riskiest: prove it on Music App first.
+- Decided against for now: updating this tool by itself, showing Apple's app ID limits, removing
+  extensions, pausing updates, and copying data before unattended updates (the iPhone is awake too
+  briefly).
+
 - `chrono` is no longer maintained but has no known hole. The signing code and its libraries use it;
   replace it only if a real problem appears.
 
 ## Open questions
 
+- Does the iPhone accept an older build over a newer one? Go back depends on it.
 - Can the Mac identity be generated on this PC instead of by a public server? Unproven on Windows
   ARM64.
 - How long does Apple keep a saved sign-in valid? Renewal depends on it.

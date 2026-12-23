@@ -20,6 +20,7 @@ stops it. The PC must be awake to renew.
 | `ipa-installer update <ipa>` | Updates an installed app with the saved sign-in, asking nothing. Stops on a new app, second copy, older build or lost permission |
 | `ipa-installer track <ipa>` | Starts renewing an app another tool installed, without reinstalling. Needs the same build and Apple ID |
 | `ipa-installer check` | Tests the iPhone connection, Apple's sign-in server and the Mac identity, no sign-in |
+| `ipa-installer export <folder>` | Writes the last saved data of each app there as a zip that is not encrypted |
 | `ipa-installer test-sign <ipa>` | Signs a throwaway copy, no Apple ID or iPhone |
 | `ipa-installer sign-out` | Forgets the saved sign-in; keeps the signing key |
 
@@ -65,14 +66,32 @@ It needs [GitHub's `gh`](https://cli.github.com), signed in once with `gh auth l
 
 `install.ps1` also puts a shortcut to the app in that folder.
 
+## Looking after apps
+
+- **Save data now** (Settings) copies an app's own files, without caches, files over 32 MB and what is
+  locked, up to 256 MB. The last 3 copies are kept, encrypted. It also runs before the backup question
+  and before going back. Putting a copy back is not built, so an app's own backup still matters.
+- **Go back** (Settings) installs the version before the current one over it, after a warning. It appears
+  after the first update that this app does. The build you left is not installed by itself again, a
+  later one is.
+- **Crash reports** of the kept apps are copied when the window visits the iPhone: every 6 hours when
+  it is reachable. A crash of the installed version alerts you. The visit also corrects versions and
+  expiry dates that another tool changed.
+- **History** lists the last 60 renewals, updates, copies, crashes and failures.
+- **Check everything** (Settings) tests the iPhone, the 3 app places, Developer Mode, the sign-in,
+  Apple's servers, the saved IPAs and GitHub.
+
+A new version of an "Only tell me" app is announced once, also across restarts.
+
 ## Data
 
 `%LOCALAPPDATA%\IpaInstaller` (`IPA_INSTALLER_DATA` overrides it).
 
-- Encrypted with Windows DPAPI for this Windows user: the Apple session, the signing key, and the
-  renewed apps and settings. They cannot be copied to another PC; sign in again there.
-- Not encrypted: the Mac identity state, the last IPA of each app (`ipas\`), and `log.txt`, which holds
-  no account details.
+- Encrypted with Windows DPAPI for this Windows user: the Apple session, the signing key, copies
+  of app data (`copies\`), and the renewed apps, settings and history. They cannot be copied to another PC; sign in again there.
+- Not encrypted: the Mac identity state, the last IPA of each app (`ipas\`) and the one before
+  (`previous\`), crash reports (`crashes\`, with device details), and `log.txt`, which holds no account
+  details.
 
 If Impactor already has a working certificate, the app offers to reuse its key from
 `%APPDATA%\PlumeImpactor`.
