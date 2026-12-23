@@ -763,7 +763,6 @@ impl Worker {
                 .map(|(at, copy)| Saved {
                     at: *at,
                     version: copy.about.version.clone(),
-                    open: copy.about.open,
                     text: copy.text(),
                 })
                 .collect(),
@@ -787,7 +786,6 @@ impl Worker {
                     app.name
                 );
             }
-            closed(host, &phone, there).await?;
             let present = copy::read(&phone, there).await?;
             let plan = restore::plan(&copy, &present)?;
             if plan.is_empty() {
@@ -800,7 +798,14 @@ impl Worker {
 
             host.begin(format!("Sending the copy of {}", app.name), None);
             restore::stage(&phone, there, &copy, &plan).await?;
-            closed(host, &phone, there).await?;
+            // The iPhone does not say whether an app is open, but an open one keeps writing. This also
+            // proves that the copy just saved holds everything that is about to be replaced.
+            if copy::read(&phone, there).await? != present {
+                bail!(
+                    "{} changed its data just now, so it is still open. Close it in the app switcher by swiping it up, then try again. Nothing was changed",
+                    app.name
+                );
+            }
             host.begin(format!("Putting the data of {} back", app.name), None);
             let result = async {
                 restore::apply(&phone, there, &present, &plan).await?;
@@ -1149,24 +1154,6 @@ fn on_phone<'a>(apps: &'a [InstalledApp], app: &App) -> Result<&'a InstalledApp>
     apps.iter()
         .find(|there| there.id == app.id)
         .with_context(|| format!("{} is not on this iPhone", app.name))
-}
-
-/// An open app would write over the files, or read half of them.
-async fn closed(host: &dyn Host, phone: &Device, app: &InstalledApp) -> Result<()> {
-    let open = phone::is_open(phone, app).await.map_err(|error| {
-        host.say(&format!("No list of open apps: {error:#}"));
-        anyhow!(
-            "The iPhone did not say whether {} is closed. Nothing was changed",
-            app.name
-        )
-    })?;
-    if open {
-        bail!(
-            "{} is open on the iPhone. Close it in the app switcher by swiping it up, then try again. Nothing was changed",
-            app.name
-        );
-    }
-    Ok(())
 }
 
 /// Copies new crash reports of the kept apps to this PC. Not for async code.

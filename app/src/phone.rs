@@ -1,6 +1,5 @@
 //! Finding the iPhone and reading what is installed on it.
 
-use std::borrow::Cow;
 use std::collections::HashMap;
 use std::time::Duration;
 
@@ -13,7 +12,7 @@ use idevice::house_arrest::HouseArrestClient;
 use idevice::installation_proxy::InstallationProxyClient;
 use idevice::misagent::MisagentClient;
 use idevice::usbmuxd::{Connection, UsbmuxdConnection, UsbmuxdDevice};
-use idevice::{Idevice, IdeviceError, IdeviceService};
+use idevice::{IdeviceError, IdeviceService};
 use plume_core::MobileProvision;
 use plume_utils::Device;
 use tokio::io::AsyncReadExt;
@@ -190,93 +189,6 @@ pub async fn app_files(phone: &Device, id: &str) -> Result<AfcClient> {
         .context("The iPhone did not open the app's data")
 }
 
-/// The service that lists what runs on the iPhone. The library's own drops the names.
-struct Running(Idevice);
-
-impl IdeviceService for Running {
-    fn service_name() -> Cow<'static, str> {
-        "com.apple.os_trace_relay".into()
-    }
-
-    async fn from_stream(idevice: Idevice) -> Result<Self, IdeviceError> {
-        Ok(Self(idevice))
-    }
-}
-
-impl Running {
-    /// Asks in text or in binary form, because not every iOS takes both.
-    async fn names(&mut self, binary: bool) -> Result<Vec<String>> {
-        let mut ask = plist::Dictionary::new();
-        ask.insert("Request".into(), "PidList".into());
-        let ask = plist::Value::Dictionary(ask);
-        let mut message = Vec::new();
-        if binary {
-            ask.to_writer_binary(&mut message)?;
-        } else {
-            ask.to_writer_xml(&mut message)?;
-        }
-        let length = (message.len() as u32).to_be_bytes();
-        self.0.send_raw(&[&length[..], &message].concat()).await?;
-        self.0.read_raw(1).await?;
-        let length = self.0.read_raw(4).await?;
-        let length = length.iter().fold(0, |sum, b| sum << 8 | usize::from(*b));
-        if length > 4 * 1024 * 1024 {
-            bail!("The answer is too long");
-        }
-        names(&self.0.read_raw(length).await?)
-    }
-}
-
-/// The program names in the iPhone's answer.
-fn names(answer: &[u8]) -> Result<Vec<String>> {
-    let answer: plist::Dictionary = plist::from_bytes(answer)?;
-    let running = answer
-        .get("Payload")
-        .and_then(|v| v.as_dictionary())
-        .filter(|running| !running.is_empty())
-        .context("The answer lists nothing")?;
-    Ok(running
-        .values()
-        .filter_map(|v| v.as_dictionary()?.get("ProcessName")?.as_string())
-        .map(String::from)
-        .collect())
-}
-
-/// Long names arrive cut off.
-fn is_program(name: &str, program: &str) -> bool {
-    name == program || (name.len() >= 15 && program.starts_with(name))
-}
-
-/// The names of all programs that run on the iPhone.
-pub async fn running(phone: &Device) -> Result<Vec<String>> {
-    let provider = phone.provider(LABEL)?;
-    let ask = async |binary| {
-        let ask = async { Running::connect(&*provider).await?.names(binary).await };
-        tokio::time::timeout(ANSWER, ask)
-            .await
-            .context("The iPhone went quiet")?
-    };
-    let names = match ask(false).await {
-        Ok(names) => names,
-        Err(first) => ask(true)
-            .await
-            .with_context(|| format!("Not in text form ({first:#}) and not in binary form"))?,
-    };
-    if names.is_empty() {
-        bail!("The answer names nothing");
-    }
-    Ok(names)
-}
-
-/// Whether an app is open, also in the background.
-pub async fn is_open(phone: &Device, app: &InstalledApp) -> Result<bool> {
-    if app.program.is_empty() {
-        bail!("The iPhone did not name the app's program");
-    }
-    let names = running(phone).await?;
-    Ok(names.iter().any(|name| is_program(name, &app.program)))
-}
-
 /// Opens the iPhone's crash reports.
 pub async fn crash_files(phone: &Device) -> Result<AfcClient> {
     let provider = phone.provider(LABEL)?;
@@ -336,21 +248,4 @@ pub async fn write_file(afc: &mut AfcClient, path: &str, bytes: &[u8]) -> Result
         }
     }
     Ok(step(file.close()).await?.is_some() && done)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn open_apps_are_recognized() {
-        let answer = br#"<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>
-            <key>Payload</key><dict><key>12</key><dict><key>ProcessName</key><string>MyApp</string>
-            </dict></dict></dict></plist>"#;
-        assert_eq!(names(answer).unwrap(), ["MyApp"]);
-        assert!(names(br#"<plist version="1.0"><dict/></plist>"#).is_err());
-        assert!(is_program("MyApp", "MyApp"));
-        assert!(!is_program("MyApp", "MyAppTwo"));
-        assert!(is_program("AVeryLongProgra", "AVeryLongProgram"));
-    }
 }

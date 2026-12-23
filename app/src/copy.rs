@@ -30,8 +30,6 @@ const ABOUT: &str = ".ipa-installer.json";
 pub struct About {
     pub version: String,
     pub build: String,
-    /// The app may have been writing at the time, so its files may not fit together.
-    pub open: bool,
     /// Files that were too large, and files and folders the iPhone did not open.
     pub left_out: BTreeSet<String>,
 }
@@ -129,8 +127,6 @@ pub async fn read(phone: &Device, app: &InstalledApp) -> Result<Copy> {
         about: About {
             version: app.version.clone(),
             build: app.build.clone(),
-            // Without an answer, the careful one.
-            open: phone::is_open(phone, app).await.unwrap_or(true),
             left_out: BTreeSet::new(),
         },
         files: BTreeMap::new(),

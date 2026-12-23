@@ -144,8 +144,6 @@ pub enum Ask {
 pub struct Saved {
     pub at: i64,
     pub version: String,
-    /// The app was open at the time.
-    pub open: bool,
     pub text: String,
 }
 

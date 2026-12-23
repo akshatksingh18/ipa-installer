@@ -210,8 +210,8 @@ function ask() {
     <p class="quiet">${a.last ? `You last said yes on ${fullDay(a.last)} at ${clock(a.last)}.` : 'You haven’t confirmed a backup here before.'}</p>
     <div class="actions"><button class="primary" data-answer="yes">Yes, continue</button><button data-answer="cancel">Not yet</button></div>`;
   if (a.kind === 'restore') return `<h2>Put data of ${esc(a.name)} back</h2>
-    <p>First close ${esc(a.name)} on the iPhone by swiping it up in the app switcher, and keep the iPhone unlocked. Its present data is saved here before anything changes.</p>
-    <ul class="steps">${a.copies.map((c, i) => `<li><span>${fullDay(c.at)} at ${clock(c.at)}, version ${esc(c.version)}<br><span class="small quiet">${esc(c.text)}${c.open ? '. The app was open, so the last changes may be missing' : ''}</span></span><button data-answer="pick" data-value="${i}">Put this back</button></li>`).join('')}</ul>
+    <p>First close ${esc(a.name)} on the iPhone by swiping it up in the app switcher, and keep the iPhone unlocked. Don’t open it until this is done. Its present data is saved here before anything changes.</p>
+    <ul class="steps">${a.copies.map((c, i) => `<li><span>${fullDay(c.at)} at ${clock(c.at)}, version ${esc(c.version)}<br><span class="small quiet">${esc(c.text)}</span></span><button data-answer="pick" data-value="${i}">It’s closed, put this back</button></li>`).join('')}</ul>
     <div class="actions">${cancel}</div>`;
   if (a.kind === 'confirm') return `<h2>One question</h2><p>${esc(a.question)}</p><div class="actions"><button data-answer="yes">Yes</button><button data-answer="no">No</button></div>`;
   if (a.kind === 'choose') return `<h2>${esc(a.question)}</h2><div class="actions">${a.items.map((item, i) => `<button data-answer="pick" data-value="${i}">${esc(item)}</button>`).join('')}${cancel}</div>`;
