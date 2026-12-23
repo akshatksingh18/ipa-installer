@@ -10,12 +10,14 @@
      folder shows it). Impactor may refresh them first, which hides the proof but does no harm. Only then retire Impactor and
      Sideloadly.
    - Still untried by hand: dropping an IPA on the window, the tray icon's right-click menu, a full
-     install and Try now from the Files page, and waiting for the night ("Update and renew" is on "At any time").
+     install and Try now from the Files page, Go back, Save data now and Check everything from the window, and waiting for the night ("Update and renew" is on "At any time").
 
 ## Later
 
 - Put a saved copy of an app's data back on the iPhone. The most useful next addition, and the
   riskiest: prove it on Music App first.
+- Researched 2026-12 for ideas: Sideloadly, AltStore, SideStore, LiveContainer. Their useful parts are
+  built. Look again only when one of them has a major release.
 - Decided against for now: updating this tool by itself, showing Apple's app ID limits, removing
   extensions, pausing updates, and copying data before unattended updates (the iPhone is awake too
   briefly).

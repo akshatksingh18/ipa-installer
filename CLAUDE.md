@@ -7,10 +7,10 @@ Apple ID. It is built on Impactor's code and is meant to replace Impactor and Si
 kept their data and Apple Health access. Step 3, the window and automatic renewal, is installed and keeps
 both apps renewed; Music App passed renewals started by hand, by cable and over Wi-Fi, also
 with the iPhone asleep at the start. The first automatic one is due
-2026-12-26. The installed build has the slimmed-down engine and has updated Music App
-over Wi-Fi by itself from a newer IPA in `Downloads\IPAs`;
-its Files page lists every file there. It downloads new builds of both apps from GitHub (proven with
-FlowState) and asks about a backup before a FlowState update. Keep Impactor and Sideloadly in use until the gate in `todo.md` passes.
+2026-12-26. It downloads new builds of both apps from GitHub and has updated Music App over Wi-Fi with
+them by itself, also when the iPhone fell asleep halfway. It saves app data (proven with Music App) and
+looks at the iPhone every few hours; going back a version and collecting a real crash report are built
+but untried. It asks about a backup before a FlowState update. Keep Impactor and Sideloadly in use until the gate in `todo.md` passes.
 
 ## Files
 
