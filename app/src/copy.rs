@@ -93,10 +93,10 @@ impl Copy {
         };
         for index in 0..zip.len() {
             let mut file = zip.by_index(index)?;
-            if file.name() == ABOUT {
+            let path = format!("/{}", file.name()?);
+            if path[1..] == *ABOUT {
                 continue;
             }
-            let path = format!("/{}", file.name());
             if !is_data(&path) {
                 bail!("The copy holds a file that does not belong to the app's data");
             }
