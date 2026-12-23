@@ -72,7 +72,14 @@ It needs [GitHub's `gh`](https://cli.github.com), signed in once with `gh auth l
 
 - **Save data now** (Settings) copies an app's own files, without caches, files over 32 MB and what is
   locked, up to 256 MB. The last 3 copies are kept, encrypted. It also runs before the backup question
-  and before going back. Putting a copy back is not built, so an app's own backup still matters.
+  and before going back. It lacks what an app keeps in Apple Health, iCloud or the keychain, so an
+  app's own backup still matters.
+- **Put data back** (Settings) replaces an app's files by a saved copy. Close the app first: the iPhone
+  does not tell this app whether another one is open. It saves the present data, sends the new files
+  to a side folder, reads them back, and stops if the app's data changed meanwhile. Then it replaces
+  the files and compares them once more. Files the copy lacks stay. To undo it, put the copy back
+  that it saved just before. A copy of a newer version is refused, and so are copies made before
+  December 23, 2026, 10 AM, which do not say what they lack.
 - **Go back** (Settings) installs the version before the current one over it, after a warning. It appears
   after the first update that this app does. The build you left is not installed by itself again, a
   later one is.

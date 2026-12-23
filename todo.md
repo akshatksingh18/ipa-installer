@@ -12,10 +12,11 @@
    - Still untried by hand: dropping an IPA on the window, the tray icon's right-click menu, a full
      install and Try now from the Files page, Go back, and waiting for the night ("Update and renew" is on "At any time").
 
+4. **Put saved data back** — built. Gate: Music App gets a copy back, opens and shows its data. Only
+   then use it on FlowState, after Akshat agrees.
+
 ## Later
 
-- Put a saved copy of an app's data back on the iPhone. The most useful next addition, and the
-  riskiest: prove it on Music App first.
 - Researched 2026-12 for ideas: Sideloadly, AltStore, SideStore, LiveContainer. Their useful parts are
   built. Look again only when one of them has a major release.
 - Decided against for now: updating this tool by itself, showing Apple's app ID limits, removing

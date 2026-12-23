@@ -9,7 +9,7 @@ both apps renewed; Music App passed renewals started by hand, by cable and over 
 with the iPhone asleep at the start. The first automatic one is due
 2026-12-26. It downloads new builds of both apps from GitHub and has updated Music App over Wi-Fi with
 them by itself, also when the iPhone fell asleep halfway. It saves app data (proven with Music App) and
-looks at the iPhone every few hours; going back a version and collecting a real crash report are built
+looks at the iPhone every few hours; going back a version, collecting a real crash report and putting saved data back are built
 but untried. It asks about a backup before a FlowState update. Keep Impactor and Sideloadly in use until the gate in `todo.md` passes.
 
 ## Files
@@ -18,7 +18,7 @@ but untried. It asks about a backup before a FlowState update. Keep Impactor and
 - `setup.md` — read before building, running or changing CI: commands, data locations, sources.
 - `app/` — our code; `build.rs` stops Windows asking for administrator rights. In `app/src/`:
   `install.rs` is the one install flow, `plan.rs` and `renew.rs` the tested decisions, `phone.rs` the
-  iPhone, `direct.rs` finds it on Wi-Fi without Apple's device service, `inbox.rs` matches the IPAs in `Downloads\IPAs` to apps and finds newer ones, `copy.rs` saves an app's data, `crashes.rs` collects crash reports, `github.rs` downloads new builds there (read-only, through `gh`), `apple.rs` sign-in and certificates, `store.rs` encrypted storage, `host.rs` how the flow
+  iPhone, `direct.rs` finds it on Wi-Fi without Apple's device service, `inbox.rs` matches the IPAs in `Downloads\IPAs` to apps and finds newer ones, `copy.rs` saves an app's data, `restore.rs` puts a copy back, `crashes.rs` collects crash reports, `github.rs` downloads new builds there (read-only, through `gh`), `apple.rs` sign-in and certificates, `store.rs` encrypted storage, `host.rs` how the flow
   asks a person, `main.rs` the commands. `worker.rs` renews in the background, `view.rs` is what it
   and the window exchange, `window.rs` the window, tray icon and alerts
   (`bin/ipa-installer-app.rs` starts it). `app/ui/` holds the page and the icon with its script.
