@@ -12,18 +12,22 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
 use plume_core::auth::{TwoFactorAction, TwoFactorMethod, TwoFactorRequest};
+use plume_utils::Device;
 use tokio::runtime::Runtime;
 
+use crate::copy::Copy;
 use crate::github::{self, Download, Last};
 use crate::host::{Host, Review, SharedHost, Step};
 use crate::inbox::{self, Inbox, Ipa};
 use crate::install::{self, Mode, Stop};
+use crate::plan::InstalledApp;
 use crate::renew::{self, Alerts, App, DAY, HOUR, Trouble};
 use crate::store::Store;
 use crate::view::{
-    Alert, Answer, Ask, Busy, Change, Checked, Command, Event, Line, Message, Phone, Problem, State,
+    Alert, Answer, Ask, Busy, Change, Checked, Command, Event, Line, Message, Phone, Problem,
+    Saved, State,
 };
-use crate::{apple, copy, crashes, local_hour, now, phone, plan};
+use crate::{apple, copy, crashes, local_hour, now, phone, plan, restore};
 
 const LOOK_EVERY: Duration = Duration::from_secs(60);
 /// A locked iPhone leaves the Wi-Fi and is back for only about half a minute at a time.
@@ -35,6 +39,7 @@ const GITHUB_WITHIN: i64 = 10 * 60;
 const ANSWER_WITHIN: Duration = Duration::from_secs(10 * 60);
 const RENEW_WITHIN: Duration = Duration::from_secs(20 * 60);
 const COPY_WITHIN: Duration = Duration::from_secs(10 * 60);
+const RESTORE_WITHIN: Duration = Duration::from_secs(40 * 60);
 /// Seconds between visits to the iPhone, and after one that failed.
 const VISIT_EVERY: i64 = 6 * HOUR;
 const VISIT_AGAIN: i64 = 10 * 60;
@@ -164,6 +169,7 @@ impl Worker {
                 Command::Forget(id) => self.forget(&id),
                 Command::Copy(id) => self.copy(&id),
                 Command::Back(id) => self.back(&id),
+                Command::Restore(id) => self.restore(&id),
                 Command::Check => self.check(),
             }
             self.refresh();
@@ -730,6 +736,97 @@ impl Worker {
         }
     }
 
+    /// Puts a copy of an app's data back that the person picks.
+    fn restore(&self, id: &str) {
+        let Some(app) = self.app(id) else { return };
+        match self.put_back(&app) {
+            Ok(text) => self.done(true, text),
+            Err(error) => self.report(&error),
+        }
+    }
+
+    fn put_back(&self, app: &App) -> Result<String> {
+        self.host.begin("Reading the saved copies".into(), None);
+        let mut copies: Vec<(i64, Copy)> = self
+            .store
+            .all_copies(&app.source_id)?
+            .into_iter()
+            .filter_map(|(at, zip)| Some((at, Copy::unpack(&zip).ok()?)))
+            .collect();
+        if copies.is_empty() {
+            bail!("No saved copy can be put back. Copies made before this was possible cannot");
+        }
+        let ask = Ask::Restore {
+            name: app.name.clone(),
+            copies: copies
+                .iter()
+                .map(|(at, copy)| Saved {
+                    at: *at,
+                    version: copy.about.version.clone(),
+                    open: copy.about.open,
+                    text: copy.text(),
+                })
+                .collect(),
+        };
+        let (at, copy) = match self.host.ask(ask)? {
+            Answer::Pick(index) if index < copies.len() => copies.swap_remove(index),
+            _ => bail!("Nothing was chosen"),
+        };
+        drop(copies);
+
+        let host = self.host.as_ref();
+        let _lock = self.store.lock()?;
+        host.begin(format!("Saving the present data of {}", app.name), None);
+        reading(RESTORE_WITHIN, async {
+            let (phone, apps) = install::find_phone(host).await?;
+            let there = on_phone(&apps, app)?;
+            if plan::is_newer(&there.build, &copy.about.build) {
+                bail!(
+                    "This copy is from the newer version {}. Update {} first",
+                    copy.about.version,
+                    app.name
+                );
+            }
+            closed(&phone, there).await?;
+            let present = copy::read(&phone, there).await?;
+            let plan = restore::plan(&copy, &present)?;
+            if plan.is_empty() {
+                return Ok(format!(
+                    "{} already has the data of this copy. Nothing was changed.",
+                    app.name
+                ));
+            }
+            keep(&self.store, host, app, &present, Some(at))?;
+
+            host.begin(format!("Sending the copy of {}", app.name), None);
+            restore::stage(&phone, there, &copy, &plan).await?;
+            closed(&phone, there).await?;
+            host.begin(format!("Putting the data of {} back", app.name), None);
+            let result = async {
+                restore::apply(&phone, there, &present, &plan).await?;
+                restore::verify(&phone, there, &copy, &plan).await
+            };
+            if let Err(error) = result.await {
+                let text = format!(
+                    "The data of {} may be only partly put back: {error:#}. Keep the app closed and put a copy back again. The data from before is the newest copy.",
+                    app.name
+                );
+                self.memory(|memory| memory.note(now(), false, text.clone()));
+                bail!(text);
+            }
+            let mut text = format!(
+                "The saved data of {} is back: {} files replaced, {} newer ones removed.",
+                app.name,
+                plan.write.len(),
+                plan.remove.len()
+            );
+            if plan.stay > 0 {
+                text += &format!(" {} files the copy lacks stayed as they were.", plan.stay);
+            }
+            Ok(text)
+        })
+    }
+
     /// Installs the version before the current one, after a copy of the data.
     fn back(&mut self, id: &str) {
         let Some(app) = self.app(id) else { return };
@@ -1021,13 +1118,24 @@ fn reading<T>(within: Duration, work: impl Future<Output = Result<T>>) -> Result
 /// Copies an app's data to this PC and says what the copy holds. Not for async code.
 pub fn save_data(store: &Store, host: &dyn Host, app: &App) -> Result<String> {
     let _lock = store.lock()?;
-    let (zip, copied) = reading(COPY_WITHIN, async {
-        let (phone, _) = install::find_phone(host).await?;
-        copy::copy(&phone, &app.id).await
+    let copy = reading(COPY_WITHIN, async {
+        let (phone, apps) = install::find_phone(host).await?;
+        copy::read(&phone, on_phone(&apps, app)?).await
     })?;
+    keep(store, host, app, &copy, None)
+}
+
+/// Saves a copy on this PC. The one from `also` is not thrown away for it.
+fn keep(
+    store: &Store,
+    host: &dyn Host,
+    app: &App,
+    copy: &Copy,
+    also: Option<i64>,
+) -> Result<String> {
     let at = now();
-    store.save_copy(&app.source_id, at, &zip)?;
-    let text = copied.text();
+    store.save_copy(&app.source_id, at, &copy.pack()?, also)?;
+    let text = copy.text();
     host.say(&format!("Saved the data of {}: {text}.", app.name));
     let mut memory = store.memory()?;
     memory.copies.insert(app.source_id.clone(), at);
@@ -1035,6 +1143,23 @@ pub fn save_data(store: &Store, host: &dyn Host, app: &App) -> Result<String> {
     memory.note(at, true, past);
     store.save_memory(&memory)?;
     Ok(text)
+}
+
+fn on_phone<'a>(apps: &'a [InstalledApp], app: &App) -> Result<&'a InstalledApp> {
+    apps.iter()
+        .find(|there| there.id == app.id)
+        .with_context(|| format!("{} is not on this iPhone", app.name))
+}
+
+/// An open app would write over the files, or read half of them.
+async fn closed(phone: &Device, app: &InstalledApp) -> Result<()> {
+    if phone::is_open(phone, app).await? {
+        bail!(
+            "{} is open on the iPhone. Close it in the app switcher by swiping it up, then try again. Nothing was changed",
+            app.name
+        );
+    }
+    Ok(())
 }
 
 /// Copies new crash reports of the kept apps to this PC. Not for async code.

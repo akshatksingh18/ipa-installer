@@ -125,6 +125,11 @@ pub enum Ask {
         copied: bool,
         text: String,
     },
+    /// Which copy of an app's data to put back.
+    Restore {
+        name: String,
+        copies: Vec<Saved>,
+    },
     Choose {
         question: String,
         items: Vec<String>,
@@ -133,6 +138,15 @@ pub enum Ask {
         sms: bool,
         phones: Vec<Phone>,
     },
+}
+
+#[derive(Serialize, Debug, Clone)]
+pub struct Saved {
+    pub at: i64,
+    pub version: String,
+    /// The app was open at the time.
+    pub open: bool,
+    pub text: String,
 }
 
 #[derive(Serialize, Debug, Clone)]
@@ -157,6 +171,8 @@ pub enum Command {
     Forget(String),
     /// Copy an app's data to this PC, by the app's ID.
     Copy(String),
+    /// Put a copy of an app's data back on the iPhone.
+    Restore(String),
     /// Go back to the version before.
     Back(String),
     Check,

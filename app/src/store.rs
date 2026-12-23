@@ -133,15 +133,18 @@ impl Store {
     }
 
     /// Keeps an encrypted copy of an app's data, and the ones before it up to `COPIES` in all.
-    pub fn save_copy(&self, source_id: &str, at: i64, zip: &[u8]) -> Result<()> {
+    /// Keeps the newest ones, and `keep` as well.
+    pub fn save_copy(&self, source_id: &str, at: i64, zip: &[u8], keep: Option<i64>) -> Result<()> {
         let dir = self.dir.join("copies");
         fs::create_dir_all(&dir)?;
         let temp = dir.join("copy.new");
         fs::write(&temp, protect(zip)?)?;
         fs::rename(&temp, dir.join(format!("{}@{at}.bin", plain(source_id))))?;
         let copies = self.copies(source_id);
-        for (_, old) in copies.iter().rev().skip(COPIES) {
-            fs::remove_file(old).ok();
+        for (at, old) in copies.iter().rev().skip(COPIES) {
+            if Some(*at) != keep {
+                fs::remove_file(old).ok();
+            }
         }
         Ok(())
     }
@@ -168,7 +171,21 @@ impl Store {
         let Some((at, path)) = self.copies(source_id).pop() else {
             return Ok(None);
         };
-        Ok(Some((at, unprotect(&fs::read(path)?)?)))
+        Ok(Some((at, self.copy(&path)?)))
+    }
+
+    /// One of the copies as a zip file.
+    fn copy(&self, path: &Path) -> Result<Vec<u8>> {
+        unprotect(&fs::read(path)?)
+    }
+
+    /// All copies of an app's data as zip files, newest first.
+    pub fn all_copies(&self, source_id: &str) -> Result<Vec<(i64, Vec<u8>)>> {
+        let copies = self.copies(source_id);
+        let newest = copies.iter().rev();
+        newest
+            .map(|(at, path)| Ok((*at, self.copy(path)?)))
+            .collect()
     }
 
     /// Lets only one window or command work with Apple and the iPhone at a time.
@@ -335,15 +352,19 @@ mod tests {
 
         for at in 1..=5 {
             store
-                .save_copy("a.b", at, format!("health {at}").as_bytes())
+                .save_copy("a.b", at, format!("health {at}").as_bytes(), None)
                 .unwrap();
         }
-        store.save_copy("a.bc", 9, b"other").unwrap();
+        store.save_copy("a.bc", 9, b"other", None).unwrap();
         assert_eq!(store.copies("a.b").len(), COPIES);
         let (at, zip) = store.last_copy("a.b").unwrap().unwrap();
         assert_eq!((at, zip.as_slice()), (5, b"health 5".as_slice()));
         let raw = fs::read(&store.copies("a.b")[0].1).unwrap();
         assert!(!raw.windows(6).any(|w| w == b"health"));
+        // The copy that is being put back stays, although it is the oldest.
+        store.save_copy("a.b", 6, b"health 6", Some(3)).unwrap();
+        let all = store.all_copies("a.b").unwrap();
+        assert_eq!(all.iter().map(|c| c.0).collect::<Vec<_>>(), [6, 5, 4, 3]);
 
         let (one, two) = (dir.join("1.ipa"), dir.join("2.ipa"));
         fs::write(&one, "one").unwrap();

@@ -12,6 +12,7 @@ pub mod install;
 pub mod phone;
 pub mod plan;
 pub mod renew;
+pub mod restore;
 pub mod store;
 pub mod view;
 #[cfg(windows)]

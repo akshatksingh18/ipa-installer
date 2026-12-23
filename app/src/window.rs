@@ -60,6 +60,7 @@ enum PageMessage {
     Forget { id: String },
     Copy { id: String },
     Back { id: String },
+    Restore { id: String },
     Check,
     Dismiss,
     Folder,
@@ -216,6 +217,7 @@ impl App {
             PageMessage::Forget { id } => self.when_idle(Command::Forget(id)),
             PageMessage::Copy { id } => self.when_idle(Command::Copy(id)),
             PageMessage::Back { id } => self.when_idle(Command::Back(id)),
+            PageMessage::Restore { id } => self.when_idle(Command::Restore(id)),
             PageMessage::Check => self.when_idle(Command::Check),
             PageMessage::Dismiss => self.send(Command::Dismiss),
             PageMessage::Folder => {
@@ -538,6 +540,7 @@ mod tests {
             r#"{"do":"check"}"#,
             r#"{"do":"copy","id":"com.example.app.TEAM123456"}"#,
             r#"{"do":"back","id":"com.example.app.TEAM123456"}"#,
+            r#"{"do":"restore","id":"com.example.app.TEAM123456"}"#,
             r#"{"do":"set","change":{"key":"builds","value":{"id":"a","repo":"me/app"}}}"#,
             r#"{"do":"forget","id":"com.example.app.TEAM123456"}"#,
         ] {
