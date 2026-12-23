@@ -16,6 +16,9 @@ use crate::install::is_ipa;
 use crate::plan::is_newer;
 use crate::renew::App;
 
+/// The kinds of reply to ask for. GitHub refuses `FILE` for what a run uploaded, though it is a file.
+const JSON: &str = "application/vnd.github+json";
+const FILE: &str = "application/octet-stream";
 /// A draft release counts only with this line in its notes; the build adds it after every check.
 const PASSED: &str = "Checks and build passed.";
 /// Far more than an app for one person needs.
@@ -109,7 +112,7 @@ pub fn newest(repo: &str, known: Option<u64>) -> Result<Option<Download>> {
             return Ok(None);
         };
         let path = format!("repos/{repo}/releases/assets/{}", asset.id);
-        let bytes = fetch(&path, asset.size, asset.digest.as_deref())?;
+        let bytes = fetch(&path, FILE, asset.size, asset.digest.as_deref())?;
         return Ok(Some(Download {
             id: asset.id,
             file: safe_name(&asset.name),
@@ -127,7 +130,12 @@ pub fn newest(repo: &str, known: Option<u64>) -> Result<Option<Download>> {
             continue;
         }
         let path = format!("repos/{repo}/actions/artifacts/{}/zip", artifact.id);
-        let zip = fetch(&path, artifact.size_in_bytes, artifact.digest.as_deref())?;
+        let zip = fetch(
+            &path,
+            JSON,
+            artifact.size_in_bytes,
+            artifact.digest.as_deref(),
+        )?;
         let (file, bytes) = unzip_ipa(&zip)?;
         return Ok(Some(Download {
             id: artifact.id,
@@ -254,11 +262,11 @@ fn safe_name(name: &str) -> String {
         .collect()
 }
 
-fn fetch(path: &str, size: u64, digest: Option<&str>) -> Result<Vec<u8>> {
+fn fetch(path: &str, accept: &str, size: u64, digest: Option<&str>) -> Result<Vec<u8>> {
     if size > SIZE_LIMIT {
         bail!("The newest build is too large");
     }
-    let bytes = gh(path, "application/octet-stream")?;
+    let bytes = gh(path, accept)?;
     let digest = digest
         .and_then(|d| d.strip_prefix("sha256:"))
         .context("GitHub gave no checksum for the newest build")?;
@@ -269,7 +277,7 @@ fn fetch(path: &str, size: u64, digest: Option<&str>) -> Result<Vec<u8>> {
 }
 
 fn ask<T: DeserializeOwned>(path: &str) -> Result<T> {
-    let bytes = gh(path, "application/vnd.github+json")?;
+    let bytes = gh(path, JSON)?;
     serde_json::from_slice(&bytes).context("GitHub sent an unexpected reply")
 }
 

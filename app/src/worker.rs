@@ -158,10 +158,11 @@ impl Worker {
     }
 
     fn set(&mut self, change: Change) {
-        // Look at waiting versions again under the new choice.
-        self.tried.clear();
-        if let Change::Builds { id, repo } = change {
-            return self.link(id, &repo);
+        match change {
+            Change::Builds { id, repo } => return self.link(id, &repo),
+            // Look at waiting versions again under the new choice.
+            Change::Updates { .. } => self.tried.clear(),
+            _ => {}
         }
         self.memory(|memory| match change {
             Change::When(when) => memory.settings.when = when,

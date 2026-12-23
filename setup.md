@@ -35,7 +35,8 @@ for it on the Wi-Fi itself and connects directly, with the trust record in `C:\P
 its saved IPA is signed again and installed over itself. The expiry is read from the iPhone first, so
 an app another tool renewed is skipped. After a failure it tries again: iPhone missing for an hour
 (tried as soon as it is back), no internet 30 minutes, refused by Apple or the iPhone 3 hours, sign-in needed
-12 hours. Alerts come at once for a sign-in, otherwise at 2 days left, at most about once a day.
+12 hours. With "Update and renew" set to night, renewals and updates wait for 1 to 6 AM, except for an
+app with 2 days left; "Renew all now", Install and Try now never wait. Alerts come at once for a sign-in, otherwise at 2 days left, at most about once a day.
 `log.txt` in the data folder shows what happened. Windows' Do Not Disturb hides the alert banner; the
 alert then waits in the notification centre.
 
@@ -48,6 +49,20 @@ failed update is retried like a renewal and never holds renewal up. Each app has
 Settings: "Install new versions", or "Only tell me" to be alerted and install it from the Files page.
 Files are matched by the bundle ID inside them, never by name; the Files page lists each one with its
 app and what happens to it.
+Installing an app set to "Only tell me" first asks whether it is backed up and shows when you last said yes.
+
+**From GitHub:** type an app's repository (`owner/name`) in Settings. Every 15 minutes, and when the
+Files page opens, the window looks for a newer build and downloads it to `Downloads\IPAs`, where the
+rules above apply. It takes:
+
+- the newest release with an IPA; a draft only if its notes say `Checks and build passed.`
+- without such releases, the newest unexpired run artifact with the word `ipa` in its name, only from
+  a successful run of the repository itself, not of a fork.
+
+Of several IPAs it takes the shortest name (the plain variant). The file must match GitHub's checksum,
+be the same app and be a higher build. It replaces its own earlier download, never another file.
+It needs [GitHub's `gh`](https://cli.github.com), signed in once with `gh auth login`.
+
 `install.ps1` also puts a shortcut to the app in that folder.
 
 ## Data
@@ -66,6 +81,7 @@ If Impactor already has a working certificate, the app offers to reuse its key f
 
 Apple's servers, plus one Mac identity server: `mac-ani.jkcoxson.com`, the same one Impactor uses.
 Two alternatives are used only after asking. That server never receives the Apple ID or password.
+GitHub, only for apps with a repository in Settings; `gh` keeps that sign-in and the app never sees it.
 
 Apple answers 503 before checking the password when it refuses the Mac description we send.
 `check` tests this without an account; the description is `CLIENT_INFO` in
