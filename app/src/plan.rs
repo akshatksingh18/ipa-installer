@@ -11,6 +11,8 @@ pub struct InstalledApp {
     pub name: String,
     pub version: String,
     pub build: String,
+    /// The name of its main program, which its crash reports carry.
+    pub program: String,
     /// Signed with a development certificate, so it counts towards the free limit.
     pub sideloaded: bool,
 }
@@ -141,6 +143,7 @@ mod tests {
             name: "App".into(),
             version: "1.0".into(),
             build: "1".into(),
+            program: "App".into(),
             sideloaded,
         }
     }

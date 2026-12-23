@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use crate::host::{Review, Step};
-use crate::renew::{Alerts, App, Hours, Settings, Trouble, When};
+use crate::renew::{Alerts, App, Hours, Past, Settings, Trouble, When};
 
 /// Everything the window draws. Sent whole after each change.
 #[derive(Serialize, Debug, Clone, Default)]
@@ -27,6 +27,21 @@ pub struct State {
     pub files: Vec<File>,
     /// How the last look at GitHub went, by source ID.
     pub github: BTreeMap<String, Checked>,
+    /// Newest last.
+    pub history: Vec<Past>,
+    /// The version each app can go back to, by source ID.
+    pub previous: BTreeMap<String, String>,
+    /// When each app's data was last copied to this PC, by source ID.
+    pub copies: BTreeMap<String, i64>,
+    /// The result of the last check of everything.
+    pub check: Option<Vec<Line>>,
+}
+
+#[derive(Serialize, Debug, Clone, PartialEq)]
+pub struct Line {
+    pub ok: bool,
+    pub title: String,
+    pub text: String,
 }
 
 #[derive(Serialize, Debug, Clone, PartialEq)]
@@ -60,6 +75,8 @@ pub enum FileStatus {
     /// Of an app that is not kept renewed.
     New,
     Installed,
+    /// A person went back from this build.
+    Held,
     /// Newer than the iPhone's, but another file goes first.
     Spare,
     Older,
@@ -104,6 +121,9 @@ pub enum Ask {
         name: String,
         /// When the person last said yes.
         last: Option<i64>,
+        /// Whether its data was copied to this PC just now, and how that went.
+        copied: bool,
+        text: String,
     },
     Choose {
         question: String,
@@ -135,6 +155,11 @@ pub enum Command {
     Set(Change),
     /// Stop renewing an app. It stays on the iPhone.
     Forget(String),
+    /// Copy an app's data to this PC, by the app's ID.
+    Copy(String),
+    /// Go back to the version before.
+    Back(String),
+    Check,
     Dismiss,
     Quit,
 }

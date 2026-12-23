@@ -18,12 +18,12 @@ use crate::github::{self, Download, Last};
 use crate::host::{Host, Review, SharedHost, Step};
 use crate::inbox::{self, Inbox, Ipa};
 use crate::install::{self, Mode, Stop};
-use crate::renew::{self, Alerts, App, DAY, Trouble};
+use crate::renew::{self, Alerts, App, DAY, HOUR, Trouble};
 use crate::store::Store;
 use crate::view::{
-    Alert, Answer, Ask, Busy, Change, Checked, Command, Event, Message, Phone, Problem, State,
+    Alert, Answer, Ask, Busy, Change, Checked, Command, Event, Line, Message, Phone, Problem, State,
 };
-use crate::{apple, local_hour, now, phone};
+use crate::{apple, copy, crashes, local_hour, now, phone, plan};
 
 const LOOK_EVERY: Duration = Duration::from_secs(60);
 /// A locked iPhone leaves the Wi-Fi and is back for only about half a minute at a time.
@@ -34,6 +34,12 @@ const GITHUB_AGAIN: i64 = 60;
 const GITHUB_WITHIN: i64 = 10 * 60;
 const ANSWER_WITHIN: Duration = Duration::from_secs(10 * 60);
 const RENEW_WITHIN: Duration = Duration::from_secs(20 * 60);
+const COPY_WITHIN: Duration = Duration::from_secs(10 * 60);
+/// Seconds between visits to the iPhone, and after one that failed.
+const VISIT_EVERY: i64 = 6 * HOUR;
+const VISIT_AGAIN: i64 = 10 * 60;
+const VISIT_WITHIN: Duration = Duration::from_secs(90);
+const CHECK_WITHIN: Duration = Duration::from_secs(60);
 const LOG_LIMIT: u64 = 256 * 1024;
 
 type Publish = Box<dyn Fn(Event) + Send + Sync>;
@@ -62,6 +68,7 @@ pub fn start(commands: Receiver<Command>, answers: Receiver<Answer>, publish: Pu
                 hurry: None,
                 checking: None,
                 checked: 0,
+                visit_at: 0,
                 refused: HashMap::new(),
             }
             .run(&commands),
@@ -80,13 +87,15 @@ struct Worker {
     seen: i64,
     present: bool,
     inbox: Inbox,
-    /// Newer versions that were announced or failed to install, by file and build.
+    /// Newer versions that failed to install, by file and build.
     tried: HashMap<UpdateKey, (Trouble, i64, String)>,
     /// Set by "Try now": the next look does not wait for the night. Holds the failed updates.
     hurry: Option<HashSet<UpdateKey>>,
     checking: Option<Checking>,
     /// When the last look at GitHub started.
     checked: i64,
+    /// When to ask the iPhone again what is on it.
+    visit_at: i64,
     /// Builds from GitHub that cannot be used, by source ID, with the reason.
     refused: HashMap<String, (u64, String)>,
 }
@@ -135,9 +144,7 @@ impl Worker {
                 Command::Dismiss | Command::Look => {}
                 Command::Retry => {
                     self.failed = None;
-                    // Announced versions have no text and still wait for a person.
-                    let failed = self.tried.drain().filter(|(_, tried)| !tried.2.is_empty());
-                    self.hurry = Some(failed.map(|(key, _)| key).collect());
+                    self.hurry = Some(self.tried.drain().map(|(key, _)| key).collect());
                 }
                 Command::RenewAll => {
                     let apps = self.memory(|memory| memory.apps.clone());
@@ -152,6 +159,9 @@ impl Worker {
                 }
                 Command::Set(change) => self.set(change),
                 Command::Forget(id) => self.forget(&id),
+                Command::Copy(id) => self.copy(&id),
+                Command::Back(id) => self.back(&id),
+                Command::Check => self.check(),
             }
             self.refresh();
         }
@@ -228,16 +238,24 @@ impl Worker {
             state.lead_days = memory.settings.when.lead_days();
             state.apps = memory.apps;
             state.settings = memory.settings;
+            state.history = memory.history;
+            state.previous = memory.previous;
+            state.copies = memory.copies;
             state.account = account;
             state.busy = None;
             state.ask = None;
         });
     }
 
-    /// Runs one job. Engine code can panic on an unexpected reply; that must not end renewal.
+    /// Runs one job.
     fn job<T>(&self, work: impl Future<Output = Result<T>>) -> Result<T> {
-        std::panic::catch_unwind(AssertUnwindSafe(|| self.runtime.block_on(work)))
-            .unwrap_or_else(|_| Err(anyhow!("Apple or the iPhone sent an unexpected reply")))
+        guarded(|| self.runtime.block_on(work))
+    }
+
+    /// Tells the person and adds it to the history.
+    fn done(&self, ok: bool, text: String) {
+        self.memory(|memory| memory.note(now(), ok, text.clone()));
+        self.host.finish(ok, text);
     }
 
     /// Shows the files in Downloads\IPAs and what happens to each.
@@ -257,7 +275,14 @@ impl Worker {
         let due = memory.due_at(now(), local_hour());
         let waits = |app: &App| !open && !due.contains(app);
         let ask_first = &memory.settings.ask_first;
-        let files = inbox::list(&memory.apps, ask_first, &found, failure, waits);
+        let files = inbox::list(
+            &memory.apps,
+            ask_first,
+            &memory.held,
+            &found,
+            failure,
+            waits,
+        );
         self.host.change(|state| state.files = files);
     }
 
@@ -425,7 +450,7 @@ impl Worker {
         }
         let due = due_now(&memory);
         if due.is_empty() {
-            return;
+            return self.visit();
         }
         let wait = self.failed.is_some_and(|(trouble, at)| {
             let phone_is_back = trouble == Trouble::Phone && before == "none" && seen != "none";
@@ -472,13 +497,13 @@ impl Worker {
         };
         let ipas = self.inbox.look(&dir).ipas;
         let mut worked = false;
-        for (app, ipa) in inbox::updates(&memory.apps, &ipas) {
+        for (app, ipa) in inbox::updates(&memory.apps, &ipas, &memory.held) {
             let key = (ipa.path.clone(), ipa.build.clone());
             let tried = self.tried.get(&key).cloned();
             if memory.settings.ask_first.contains(&app.source_id) {
-                if tried.is_none() {
-                    self.tried
-                        .insert(key, (Trouble::Other, now(), String::new()));
+                if memory.announced.get(&app.source_id) != Some(&ipa.build) {
+                    let build = ipa.build.clone();
+                    self.memory(|memory| memory.announced.insert(app.source_id.clone(), build));
                     let alert = ready_alert(&app, &ipa);
                     self.host
                         .finish(true, format!("{}. {}", alert.title, alert.text));
@@ -503,7 +528,7 @@ impl Worker {
                 Ok(now) => {
                     self.tried.remove(&key);
                     let title = format!("{} updated to {}", now.name, now.version);
-                    self.host.finish(true, format!("{title}."));
+                    self.done(true, format!("{title} (build {}).", now.build));
                     (self.host.publish)(Event::Alert(Alert {
                         title,
                         text: format!("Build {} is on your iPhone. Its data was kept.", now.build),
@@ -521,7 +546,7 @@ impl Worker {
                     // A missing iPhone or network passes by itself, so only the log says so.
                     let told = tried.is_some_and(|(before, ..)| before == kind);
                     if !told && matches!(kind, Trouble::SignIn | Trouble::Other) {
-                        self.host.finish(false, text);
+                        self.done(false, text);
                         (self.host.publish)(Event::Alert(Alert {
                             title: format!("{} was not updated", app.name),
                             text: format!("The version on your iPhone still works. {error:#}"),
@@ -537,7 +562,7 @@ impl Worker {
     /// Stops renewing an app that was removed from the iPhone.
     fn gone(&self, app: &App) {
         self.forget(&app.id);
-        self.host.finish(
+        self.done(
             false,
             format!(
                 "{} is no longer on your iPhone, so it won't be renewed any more.",
@@ -555,7 +580,11 @@ impl Worker {
                 apps.get(index + 1).map(|next| next.name.clone()),
             );
             match self.renew_one(app) {
-                Ok(()) => done.push(app.name.clone()),
+                Ok(()) => {
+                    let text = format!("{} renewed for 7 more days.", app.name);
+                    self.memory(|memory| memory.note(now(), true, text));
+                    done.push(app.name.clone());
+                }
                 Err(error) => {
                     self.host
                         .say(&format!("{} was not renewed: {error:#}", app.name));
@@ -641,6 +670,12 @@ impl Worker {
 
         let soonest = apps.iter().map(|a| a.expires).min();
         let alert = self.memory(|memory| {
+            let names: Vec<String> = apps.iter().map(|app| app.name.clone()).collect();
+            memory.note(
+                at,
+                false,
+                format!("{} not renewed: {text}.", self::names(&names)),
+            );
             let alert = renew::should_alert(kind, soonest, memory.last_alert, at);
             if alert {
                 memory.last_alert = Some(at);
@@ -663,12 +698,234 @@ impl Worker {
             Ok(Some(app)) => {
                 self.failed = None;
                 self.host.change(|state| state.problem = None);
-                self.host
-                    .finish(true, format!("{} is installed.", app.name));
+                self.done(true, format!("{} {} is installed.", app.name, app.version));
             }
             Ok(None) => {}
             Err(error) => self.report(&error),
         }
+    }
+
+    fn app(&self, id: &str) -> Option<App> {
+        self.memory(|memory| memory.apps.iter().find(|app| app.id == id).cloned())
+    }
+
+    /// Copies an app's data to this PC and says what the copy holds.
+    fn copy_data(&self, app: &App) -> Result<String> {
+        self.host
+            .begin(format!("Saving the data of {}", app.name), None);
+        let _lock = self.store.lock()?;
+        let (zip, copied) = reading(COPY_WITHIN, async {
+            let (phone, _) = install::find_phone(self.host.as_ref()).await?;
+            copy::copy(&phone, &app.id).await
+        })?;
+        let at = now();
+        self.store.save_copy(&app.source_id, at, &zip)?;
+        let text = copied.text();
+        self.host
+            .say(&format!("Saved the data of {}: {text}.", app.name));
+        self.memory(|memory| {
+            memory.copies.insert(app.source_id.clone(), at);
+            let text = format!("Saved the data of {} on this PC ({text}).", app.name);
+            memory.note(at, true, text);
+        });
+        Ok(text)
+    }
+
+    fn copy(&self, id: &str) {
+        let Some(app) = self.app(id) else { return };
+        match self.copy_data(&app) {
+            Ok(text) => self.host.finish(
+                true,
+                format!("The data of {} is saved on this PC: {text}.", app.name),
+            ),
+            Err(error) => self.report(&error),
+        }
+    }
+
+    /// Installs the version before the current one, after a copy of the data.
+    fn back(&mut self, id: &str) {
+        let Some(app) = self.app(id) else { return };
+        let result = self.back_to(&app);
+        match result {
+            Ok(Some(now)) => {
+                self.memory(|memory| {
+                    let held = &mut memory.held;
+                    held.insert(app.source_id.clone(), app.build.clone());
+                });
+                self.done(
+                    true,
+                    format!(
+                        "{} went back to {}. Only versions after {} install by themselves.",
+                        now.name, now.version, app.version
+                    ),
+                );
+            }
+            Ok(None) => {}
+            Err(error) => self.report(&error),
+        }
+    }
+
+    fn back_to(&self, app: &App) -> Result<Option<App>> {
+        let ipa = self.store.previous_ipa(&app.source_id)?;
+        if !ipa.is_file() {
+            bail!("The previous version is no longer on this PC");
+        }
+        if let Err(error) = self.copy_data(app) {
+            let question = format!(
+                "The data of {} could not be saved first: {error:#}. Go back anyway?",
+                app.name
+            );
+            if !self.host.confirm(&question, false)? {
+                return Ok(None);
+            }
+        }
+        self.host.begin("Checking the app".into(), None);
+        let _lock = self.store.lock()?;
+        let host: SharedHost = self.host.clone();
+        self.job(install::install(&self.store, &host, &ipa, Mode::Ask))
+    }
+
+    /// Asks the iPhone now and then what is on it: another tool may have changed or renewed an
+    /// app, and there may be new crash reports.
+    fn visit(&mut self) {
+        let wait = (0..VISIT_EVERY).contains(&(self.visit_at - now()));
+        let before = self.memory(|memory| memory.apps.clone());
+        if wait || !self.present || before.is_empty() {
+            return;
+        }
+        let Ok(_lock) = self.store.lock() else { return };
+        self.visit_at = now() + VISIT_AGAIN;
+        let result = reading(VISIT_WITHIN, async {
+            let phones = phone::connected().await?;
+            let phone = phones.first().context("The iPhone is not there")?;
+            let mut apps = phone::installed_apps(phone).await?;
+            apps.retain(|app| before.iter().any(|b| b.id == app.id));
+            let expiries = phone::expiries(phone).await?;
+            let crashes = crashes::collect(phone, &apps, &self.store.crash_dir()).await;
+            Ok((apps, expiries, crashes))
+        });
+        // Not worth a word: the iPhone often falls asleep, and the next visit comes soon.
+        let Ok((installed, expiries, crashes)) = result else {
+            return;
+        };
+        self.visit_at = now() + VISIT_EVERY - 1;
+        let apps = self.memory(|memory| {
+            for app in &mut memory.apps {
+                if let Some(now) = installed.iter().find(|i| i.id == app.id) {
+                    app.version = now.version.clone();
+                    app.build = now.build.clone();
+                }
+                if let Some(expires) = expiries.get(&app.id) {
+                    app.expires = *expires;
+                }
+            }
+            memory.apps.clone()
+        });
+        match crashes {
+            Ok(crashes) => self.crashed(&apps, &crashes),
+            Err(error) => self.host.say(&format!("No crash reports: {error:#}")),
+        }
+        self.refresh();
+    }
+
+    fn crashed(&self, apps: &[App], crashes: &[crashes::Crash]) {
+        for app in apps {
+            let of_app: Vec<_> = crashes.iter().filter(|c| c.id == app.id).collect();
+            if of_app.is_empty() {
+                continue;
+            }
+            let reports = match of_app.len() {
+                1 => "1 crash report".into(),
+                count => format!("{count} crash reports"),
+            };
+            if of_app.iter().any(|crash| crash.build == app.build) {
+                let title = format!("{} {} crashed", app.name, app.version);
+                self.done(false, format!("{title}. Saved {reports}."));
+                (self.host.publish)(Event::Alert(Alert {
+                    title,
+                    text: format!("Saved {reports}. Settings opens them."),
+                    button: Some("Open"),
+                }));
+            } else {
+                let text = format!("Saved {reports} of earlier versions of {}.", app.name);
+                self.host.say(&text);
+                self.memory(|memory| memory.note(now(), true, text));
+            }
+        }
+    }
+
+    /// Tests everything renewal needs, without changing anything.
+    fn check(&mut self) {
+        self.host.change(|state| state.check = None);
+        self.host.begin("Checking everything".into(), None);
+        let mut lines = Vec::new();
+        let mut add = |title: &str, result: Result<String>| {
+            let line = Line {
+                ok: result.is_ok(),
+                title: title.into(),
+                text: result.unwrap_or_else(|error| format!("{error:#}")),
+            };
+            self.host.say(&format!("{title}: {}", line.text));
+            lines.push(line);
+        };
+        let memory = self.memory(|memory| memory.clone());
+
+        let phone = reading(CHECK_WITHIN, async {
+            let phones = phone::connected().await?;
+            let phone = phones.first().context(
+                "Not there now. Unlock it on this Wi-Fi, or plug it in, and check again",
+            )?;
+            let apps = phone::installed_apps(phone).await?;
+            if phone::developer_mode(phone).await == Some(false) {
+                bail!("Turn on Settings > Privacy & Security > Developer Mode on the iPhone");
+            }
+            let used = apps.iter().filter(|app| app.sideloaded).count();
+            Ok(format!(
+                "Answers. It has {used} of the {} apps a free Apple ID allows",
+                plan::FREE_APP_LIMIT
+            ))
+        });
+        add("iPhone", phone);
+
+        let account = match self.store.account() {
+            Ok(Some(_)) => Ok("Saved on this PC".into()),
+            Ok(None) => Err(anyhow!("Sign in on the Settings page")),
+            Err(error) => Err(error),
+        };
+        add("Apple sign-in", account);
+        let host = self.host.as_ref();
+        let apple = self.job(async {
+            tokio::time::timeout(CHECK_WITHIN, apple::check_sign_in(&self.store, host))
+                .await
+                .context("No answer")??;
+            Ok("They answer and accept this PC".into())
+        });
+        add("Apple's servers", apple);
+
+        for app in &memory.apps {
+            let file = self
+                .store
+                .ipa(&app.source_id)
+                .map(|path| inbox::read(&path));
+            let result = match file {
+                Ok(Some(ipa)) if ipa.build == app.build => {
+                    let left = renew::left_text(app.expires, now());
+                    Ok(format!("Ready to renew, {left}"))
+                }
+                Ok(Some(ipa)) => Err(anyhow!(
+                    "The iPhone has build {}, but the saved file is build {}. Choose its IPA again",
+                    app.build,
+                    ipa.build
+                )),
+                _ => Err(anyhow!("The saved file is missing. Choose its IPA again")),
+            };
+            add(&app.name, result);
+            if let Some(repo) = memory.settings.builds.get(&app.source_id) {
+                let github = github::reachable(repo).map(|()| "Can be read".into());
+                add(&format!("{} on GitHub", app.name), github);
+            }
+        }
+        self.host.change(|state| state.check = Some(lines));
     }
 
     /// Asks about a backup before an app is updated that is only announced.
@@ -681,14 +938,18 @@ impl Worker {
         let Some(app) = app.filter(|_| memory.settings.ask_first.contains(&id)) else {
             return Ok(());
         };
+        let result = self.copy_data(&app);
         let ask = Ask::Backup {
             name: app.name,
             last: memory.backups.get(&id).copied(),
+            copied: result.is_ok(),
+            text: result.unwrap_or_else(|error| format!("{error:#}")),
         };
         if self.host.ask(ask)? != Answer::Yes {
             bail!("No backup yet");
         }
         self.memory(|memory| memory.backups.insert(id, now()));
+        self.host.begin("Checking the app".into(), None);
         Ok(())
     }
 
@@ -724,12 +985,40 @@ impl Worker {
     fn forget(&self, id: &str) {
         let source = self.memory(|memory| {
             let index = memory.apps.iter().position(|a| a.id == id)?;
-            Some(memory.apps.remove(index).source_id)
+            let id = memory.apps.remove(index).source_id;
+            memory.previous.remove(&id);
+            memory.held.remove(&id);
+            memory.announced.remove(&id);
+            Some(id)
         });
-        if let Some(ipa) = source.and_then(|s| self.store.ipa(&s).ok()) {
-            std::fs::remove_file(ipa).ok();
+        let Some(id) = source else { return };
+        for ipa in [self.store.ipa(&id), self.store.previous_ipa(&id)] {
+            if let Ok(ipa) = ipa {
+                std::fs::remove_file(ipa).ok();
+            }
         }
     }
+}
+
+/// Engine code can panic on an unexpected reply; that must not end renewal.
+fn guarded<T>(work: impl FnOnce() -> Result<T>) -> Result<T> {
+    std::panic::catch_unwind(AssertUnwindSafe(work))
+        .unwrap_or_else(|_| Err(anyhow!("Apple or the iPhone sent an unexpected reply")))
+}
+
+/// Runs work that reads files on the iPhone. It needs a runtime with one thread: on any other, the
+/// library waits without end for an iPhone that fell asleep while a file was open.
+fn reading<T>(within: Duration, work: impl Future<Output = Result<T>>) -> Result<T> {
+    guarded(|| {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        runtime.block_on(async {
+            tokio::time::timeout(within, work)
+                .await
+                .map_err(|_| Stop::Phone("The iPhone went quiet".into()))?
+        })
+    })
 }
 
 fn names(names: &[String]) -> String {

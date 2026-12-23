@@ -4,13 +4,18 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use idevice::IdeviceService;
+use idevice::afc::AfcClient;
+use idevice::afc::opcode::AfcFopenMode;
 use idevice::amfi::AmfiClient;
+use idevice::crashreportcopymobile::{CrashReportCopyMobileClient, flush_reports};
+use idevice::house_arrest::HouseArrestClient;
 use idevice::installation_proxy::InstallationProxyClient;
 use idevice::misagent::MisagentClient;
 use idevice::usbmuxd::{Connection, UsbmuxdConnection, UsbmuxdDevice};
+use idevice::{IdeviceError, IdeviceService};
 use plume_core::MobileProvision;
 use plume_utils::Device;
+use tokio::io::AsyncReadExt;
 
 use crate::plan::InstalledApp;
 use crate::{apple, direct};
@@ -114,6 +119,7 @@ pub async fn installed_apps(phone: &Device) -> Result<Vec<InstalledApp>> {
                 name,
                 version: text("CFBundleShortVersionString"),
                 build: text("CFBundleVersion"),
+                program: text("CFBundleExecutable"),
                 sideloaded: signer.starts_with("Apple Development")
                     || signer.starts_with("iPhone Developer"),
                 id,
@@ -168,4 +174,54 @@ pub async fn expiries(phone: &Device) -> Result<HashMap<String, i64>> {
         *latest = expires.max(*latest);
     }
     Ok(expiries)
+}
+
+/// Opens an app's own files.
+pub async fn app_files(phone: &Device, id: &str) -> Result<AfcClient> {
+    let provider = phone.provider(LABEL)?;
+    let open = async {
+        let client = HouseArrestClient::connect(&*provider).await?;
+        client.vend_container(id).await
+    };
+    tokio::time::timeout(LIST, open)
+        .await
+        .context("The iPhone went quiet")?
+        .context("The iPhone did not open the app's data")
+}
+
+/// Opens the iPhone's crash reports.
+pub async fn crash_files(phone: &Device) -> Result<AfcClient> {
+    let provider = phone.provider(LABEL)?;
+    // Asks it to add the latest ones. Without that, they come next time.
+    tokio::time::timeout(ANSWER, flush_reports(&*provider))
+        .await
+        .ok();
+    let client = tokio::time::timeout(LIST, CrashReportCopyMobileClient::connect(&*provider))
+        .await
+        .context("The iPhone went quiet")?
+        .context("The iPhone did not open its crash reports")?;
+    Ok(client.to_afc_client())
+}
+
+/// Reads a file. `None` when it cannot be opened or holds more than `limit`.
+pub async fn read_file(afc: &mut AfcClient, path: &str, limit: usize) -> Result<Option<Vec<u8>>> {
+    let mut file = match afc.open(path, AfcFopenMode::RdOnly).await {
+        Ok(file) => file,
+        Err(IdeviceError::Afc(_)) => return Ok(None),
+        Err(error) => return Err(error).context("The iPhone went quiet"),
+    };
+    let mut bytes = Vec::new();
+    let mut part = vec![0; 1024 * 1024];
+    loop {
+        let count = file
+            .read(&mut part)
+            .await
+            .context("The iPhone stopped sending a file")?;
+        bytes.extend_from_slice(&part[..count]);
+        if count == 0 || bytes.len() > limit {
+            break;
+        }
+    }
+    file.close().await.ok();
+    Ok((bytes.len() <= limit).then_some(bytes))
 }

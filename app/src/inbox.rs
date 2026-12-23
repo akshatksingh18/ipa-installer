@@ -1,6 +1,6 @@
 //! Finds newer versions of the apps kept renewed in Downloads\IPAs, where finished builds are put.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -109,17 +109,26 @@ fn is_main_plist(name: &str) -> bool {
     name.starts_with("Payload/") && name.ends_with("/Info.plist") && name.matches('/').count() == 2
 }
 
-/// The newest version of each app that is ahead of the one on the iPhone.
-pub fn updates(apps: &[App], ipas: &[Ipa]) -> Vec<(App, Ipa)> {
+/// Builds a person went back from, by source ID.
+pub type Held = BTreeMap<String, String>;
+
+/// The newest version of each app that is ahead of the one on the iPhone and of a held one.
+pub fn updates(apps: &[App], ipas: &[Ipa], held: &Held) -> Vec<(App, Ipa)> {
     apps.iter()
         .filter_map(|app| {
             let newest = ipas
                 .iter()
                 .filter(|ipa| ipa.source_id == app.source_id && is_newer(&app.build, &ipa.build))
+                .filter(|ipa| !is_held(ipa, held))
                 .reduce(|a, b| if is_newer(&a.build, &b.build) { b } else { a })?;
             Some((app.clone(), newest.clone()))
         })
         .collect()
+}
+
+fn is_held(ipa: &Ipa, held: &Held) -> bool {
+    held.get(&ipa.source_id)
+        .is_some_and(|build| !is_newer(build, &ipa.build))
 }
 
 /// Every file with its app and what happens to it. `failure` says why an update did not install,
@@ -127,11 +136,12 @@ pub fn updates(apps: &[App], ipas: &[Ipa]) -> Vec<(App, Ipa)> {
 pub fn list(
     apps: &[App],
     ask_first: &[String],
+    held: &Held,
     found: &Found,
     failure: impl Fn(&Ipa) -> Option<String>,
     waits: impl Fn(&App) -> bool,
 ) -> Vec<File> {
-    let next = updates(apps, &found.ipas);
+    let next = updates(apps, &found.ipas, held);
     let mut files: Vec<File> = found
         .ipas
         .iter()
@@ -153,7 +163,13 @@ pub fn list(
                         }
                     }
                 }
-                Some(app) if is_newer(&app.build, &ipa.build) => FileStatus::Spare,
+                Some(app) if is_newer(&app.build, &ipa.build) => {
+                    if is_held(ipa, held) {
+                        FileStatus::Held
+                    } else {
+                        FileStatus::Spare
+                    }
+                }
                 Some(app) if is_newer(&ipa.build, &app.build) => FileStatus::Older,
                 Some(_) => FileStatus::Unclear,
             };
@@ -238,15 +254,31 @@ mod tests {
     #[test]
     fn only_the_newest_build_ahead_of_the_iphone_is_taken() {
         let files = [ipa("a", "9"), ipa("a", "11"), ipa("a", "10"), ipa("b", "5")];
-        let found = updates(&[app("a", "9"), app("b", "5")], &files);
+        let found = updates(&[app("a", "9"), app("b", "5")], &files, &Held::new());
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].1.build, "11");
     }
 
     #[test]
+    fn a_build_someone_went_back_from_waits_for_a_later_one() {
+        let held = Held::from([("a".into(), "10".into())]);
+        let mut ipas = vec![ipa("a", "9"), ipa("a", "10")];
+        let apps = [app("a", "9")];
+        assert!(updates(&apps, &ipas, &held).is_empty());
+        let found = Found {
+            ipas: ipas.clone(),
+            unreadable: Vec::new(),
+        };
+        let files = list(&apps, &[], &held, &found, |_| None, |_| false);
+        assert_eq!(files[1].status, FileStatus::Held);
+        ipas.push(ipa("a", "11"));
+        assert_eq!(updates(&apps, &ipas, &held)[0].1.build, "11");
+    }
+
+    #[test]
     fn other_apps_and_unclear_builds_are_left_alone() {
         let files = [ipa("new", "2"), ipa("a", "beta"), ipa("a", "8")];
-        assert!(updates(&[app("a", "9")], &files).is_empty());
+        assert!(updates(&[app("a", "9")], &files, &Held::new()).is_empty());
     }
 
     #[test]
@@ -272,9 +304,14 @@ mod tests {
             app("sleeps", "1"),
         ];
         let failure = |ipa: &Ipa| (ipa.source_id == "fails").then(|| "Apple said no".into());
-        let files = list(&apps, &["asks".into()], &found, failure, |app| {
-            app.source_id == "sleeps"
-        });
+        let files = list(
+            &apps,
+            &["asks".into()],
+            &Held::new(),
+            &found,
+            failure,
+            |app| app.source_id == "sleeps",
+        );
         let seen: Vec<_> = files.iter().map(|f| (f.status, f.file.as_str())).collect();
         assert_eq!(
             seen,

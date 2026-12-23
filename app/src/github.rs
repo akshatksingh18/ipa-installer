@@ -146,6 +146,11 @@ pub fn newest(repo: &str, known: Option<u64>) -> Result<Option<Download>> {
     Ok(None)
 }
 
+/// Tests that a repository can be read.
+pub fn reachable(repo: &str) -> Result<()> {
+    gh(&format!("repos/{repo}"), JSON).map(drop)
+}
+
 /// Puts a download in the folder when it is a newer build of `app`, and says which file it is.
 pub fn place(dir: &Path, app: &App, download: &Download) -> Result<Option<PathBuf>> {
     std::fs::create_dir_all(dir)?;
@@ -252,7 +257,7 @@ fn unzip_ipa(zip: &[u8]) -> Result<(String, Vec<u8>)> {
 }
 
 /// Only a plain file name, so nothing can land outside the folder.
-fn safe_name(name: &str) -> String {
+pub fn safe_name(name: &str) -> String {
     let name = name.rsplit(['/', '\\']).next().unwrap_or_default();
     name.chars()
         .map(|c| match c {

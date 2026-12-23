@@ -11,6 +11,8 @@ use crate::renew::Memory;
 
 const ACCOUNT: &str = "account.bin";
 const MEMORY: &str = "renewal.bin";
+/// How many copies of an app's data are kept.
+const COPIES: usize = 3;
 
 /// A signed-in Apple account. Holds Apple's session token, never the password.
 #[derive(Serialize, Deserialize, Clone)]
@@ -100,25 +102,73 @@ impl Store {
     }
 
     pub fn ipa(&self, source_id: &str) -> Result<PathBuf> {
-        let name: String = source_id
-            .chars()
-            .map(|c| match c {
-                'a'..='z' | 'A'..='Z' | '0'..='9' | '.' | '-' => c,
-                _ => '_',
-            })
-            .collect();
-        Ok(self.ipa_dir()?.join(format!("{name}.ipa")))
+        Ok(self.ipa_dir()?.join(format!("{}.ipa", plain(source_id))))
     }
 
-    pub fn save_ipa(&self, source_id: &str, from: &Path) -> Result<()> {
+    /// The IPA that was installed before the last one.
+    pub fn previous_ipa(&self, source_id: &str) -> Result<PathBuf> {
+        let dir = self.dir.join("previous");
+        fs::create_dir_all(&dir)?;
+        Ok(dir.join(format!("{}.ipa", plain(source_id))))
+    }
+
+    /// Keeps the IPA for renewal. With `replaces`, the one kept so far becomes the previous one.
+    pub fn save_ipa(&self, source_id: &str, from: &Path, replaces: bool) -> Result<()> {
         let to = self.ipa(source_id)?;
         if from.canonicalize().ok() == to.canonicalize().ok() {
             return Ok(());
         }
         let temp = to.with_extension("new");
         fs::copy(from, &temp).with_context(|| format!("Could not copy {}", from.display()))?;
+        // After the copy, because `from` may be the previous one.
+        if replaces && to.is_file() {
+            fs::rename(&to, self.previous_ipa(source_id)?)?;
+        }
         fs::rename(&temp, &to)?;
         Ok(())
+    }
+
+    pub fn crash_dir(&self) -> PathBuf {
+        self.dir.join("crashes")
+    }
+
+    /// Keeps an encrypted copy of an app's data, and the ones before it up to `COPIES` in all.
+    pub fn save_copy(&self, source_id: &str, at: i64, zip: &[u8]) -> Result<()> {
+        let dir = self.dir.join("copies");
+        fs::create_dir_all(&dir)?;
+        let temp = dir.join("copy.new");
+        fs::write(&temp, protect(zip)?)?;
+        fs::rename(&temp, dir.join(format!("{}@{at}.bin", plain(source_id))))?;
+        let copies = self.copies(source_id);
+        for (_, old) in copies.iter().rev().skip(COPIES) {
+            fs::remove_file(old).ok();
+        }
+        Ok(())
+    }
+
+    /// The copies of an app's data and when they were made, newest last.
+    fn copies(&self, source_id: &str) -> Vec<(i64, PathBuf)> {
+        let start = format!("{}@", plain(source_id));
+        let mut copies: Vec<_> = fs::read_dir(self.dir.join("copies"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|entry| {
+                let name = entry.file_name().into_string().ok()?;
+                let at = name.strip_prefix(&start)?.strip_suffix(".bin")?;
+                Some((at.parse().ok()?, entry.path()))
+            })
+            .collect();
+        copies.sort();
+        copies
+    }
+
+    /// The newest copy of an app's data as a zip file, and when it was made.
+    pub fn last_copy(&self, source_id: &str) -> Result<Option<(i64, Vec<u8>)>> {
+        let Some((at, path)) = self.copies(source_id).pop() else {
+            return Ok(None);
+        };
+        Ok(Some((at, unprotect(&fs::read(path)?)?)))
     }
 
     /// Lets only one window or command work with Apple and the iPhone at a time.
@@ -151,6 +201,17 @@ impl Store {
         fs::rename(&temp, self.dir.join(name))?;
         Ok(())
     }
+}
+
+/// A source ID as a file name.
+fn plain(source_id: &str) -> String {
+    source_id
+        .chars()
+        .map(|c| match c {
+            'a'..='z' | 'A'..='Z' | '0'..='9' | '.' | '-' => c,
+            _ => '_',
+        })
+        .collect()
 }
 
 fn key_file(team_id: &str) -> String {
@@ -271,6 +332,31 @@ mod tests {
         memory.last_alert = Some(5);
         store.save_memory(&memory).unwrap();
         assert_eq!(store.memory().unwrap(), memory);
+
+        for at in 1..=5 {
+            store
+                .save_copy("a.b", at, format!("health {at}").as_bytes())
+                .unwrap();
+        }
+        store.save_copy("a.bc", 9, b"other").unwrap();
+        assert_eq!(store.copies("a.b").len(), COPIES);
+        let (at, zip) = store.last_copy("a.b").unwrap().unwrap();
+        assert_eq!((at, zip.as_slice()), (5, b"health 5".as_slice()));
+        let raw = fs::read(&store.copies("a.b")[0].1).unwrap();
+        assert!(!raw.windows(6).any(|w| w == b"health"));
+
+        let (one, two) = (dir.join("1.ipa"), dir.join("2.ipa"));
+        fs::write(&one, "one").unwrap();
+        fs::write(&two, "two").unwrap();
+        let kept = |path: PathBuf| fs::read_to_string(path).unwrap();
+        store.save_ipa("a", &one, false).unwrap();
+        store.save_ipa("a", &two, true).unwrap();
+        assert_eq!(kept(store.ipa("a").unwrap()), "two");
+        // Going back swaps the two.
+        let previous = store.previous_ipa("a").unwrap();
+        store.save_ipa("a", &previous, true).unwrap();
+        assert_eq!(kept(store.ipa("a").unwrap()), "one");
+        assert_eq!(kept(previous), "two");
 
         let lock = store.lock().unwrap();
         assert!(store.lock().is_err());

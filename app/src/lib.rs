@@ -2,6 +2,8 @@
 //! `main.rs` is the command line; `window.rs` is the window and tray icon.
 
 pub mod apple;
+pub mod copy;
+pub mod crashes;
 pub mod direct;
 pub mod github;
 pub mod host;

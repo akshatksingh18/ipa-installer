@@ -58,8 +58,12 @@ enum PageMessage {
     SignOut,
     Set { change: Change },
     Forget { id: String },
+    Copy { id: String },
+    Back { id: String },
+    Check,
     Dismiss,
     Folder,
+    Crashes,
     Inbox,
     Answer { answer: Answer },
     Quit,
@@ -210,9 +214,19 @@ impl App {
             PageMessage::SignOut => self.when_idle(Command::SignOut),
             PageMessage::Set { change } => self.send(Command::Set(change)),
             PageMessage::Forget { id } => self.when_idle(Command::Forget(id)),
+            PageMessage::Copy { id } => self.when_idle(Command::Copy(id)),
+            PageMessage::Back { id } => self.when_idle(Command::Back(id)),
+            PageMessage::Check => self.when_idle(Command::Check),
             PageMessage::Dismiss => self.send(Command::Dismiss),
             PageMessage::Folder => {
                 if let Ok(dir) = Store::open().and_then(|store| store.ipa_dir()) {
+                    open_folder(&dir);
+                }
+            }
+            PageMessage::Crashes => {
+                if let Ok(dir) = Store::open().map(|store| store.crash_dir())
+                    && std::fs::create_dir_all(&dir).is_ok()
+                {
                     open_folder(&dir);
                 }
             }
@@ -520,6 +534,10 @@ mod tests {
             r#"{"do":"look"}"#,
             r#"{"do":"install","file":"App-1.0.ipa"}"#,
             r#"{"do":"inbox"}"#,
+            r#"{"do":"crashes"}"#,
+            r#"{"do":"check"}"#,
+            r#"{"do":"copy","id":"com.example.app.TEAM123456"}"#,
+            r#"{"do":"back","id":"com.example.app.TEAM123456"}"#,
             r#"{"do":"set","change":{"key":"builds","value":{"id":"a","repo":"me/app"}}}"#,
             r#"{"do":"forget","id":"com.example.app.TEAM123456"}"#,
         ] {

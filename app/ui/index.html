@@ -89,6 +89,10 @@ button:disabled, button:disabled:hover { background: var(--soft); color: var(--q
 .view { display: grid; gap: 1.5rem; }
 .stack { display: grid; gap: 1.25rem; align-content: start; justify-items: start; } .stack > p { max-width: 60ch; }
 .warnings { list-style: none; display: grid; gap: .5rem; } .warnings li { background: var(--warn-soft); padding: .75rem 1rem; border-radius: var(--r); }
+/* History and the check: a narrow first column */
+.past li { display: grid; grid-template-columns: 5.5rem minmax(0, 1fr); overflow-wrap: anywhere; } .past { margin-top: .5rem; }
+.lines { grid-template-columns: 12rem minmax(0, 1fr); overflow-wrap: anywhere; } .lines dt { color: var(--ink); }
+@media (max-width: 44rem) { .lines { grid-template-columns: minmax(0, 1fr); } }
 /* File list */
 .files { list-style: none; border-bottom: 1px solid var(--line); }
 .files li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 15rem) 6rem; gap: .25rem 1.25rem; align-items: center; min-height: 4rem; padding-block: .5rem; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
@@ -101,7 +105,7 @@ body.drop .app { outline: 3px solid var(--accent); outline-offset: -3px; }
 </head>
 <body>
 <div class="app">
-  <header class="bar"><nav aria-label="Pages"><button data-page="apps">Apps</button><button data-page="files">Files</button><button data-page="settings">Settings</button></nav><span class="small quiet" id="phone"></span></header>
+  <header class="bar"><nav aria-label="Pages"><button data-page="apps">Apps</button><button data-page="files">Files</button><button data-page="history">History</button><button data-page="settings">Settings</button></nav><span class="small quiet" id="phone"></span></header>
   <main class="body main-body"><div id="banner" role="status" hidden></div><div id="view" class="view"></div></main>
   <footer class="foot" id="foot" hidden></footer>
 </div>
@@ -183,6 +187,7 @@ function steps() {
 
 function busy() {
   if (page === 'signin') return `<div class="head"><div><h2>Signing in to Apple</h2><p>The first time can take a minute.</p></div></div>`;
+  if (!S.busy.step && !S.busy.title.startsWith('Renewing')) return `<div class="head"><div><h2>${esc(S.busy.title)}</h2><p>Keep the iPhone unlocked. This can take a few minutes.</p></div></div>`;
   if (!S.busy.title.startsWith('Renewing')) return `<div class="head"><div><h2>${esc(S.busy.title)}</h2><p>Keep the iPhone unlocked.</p></div></div>${steps()}`;
   const at = STEPS.findIndex(([key]) => key === S.busy.step), share = S.busy.step === 'send' ? S.busy.percent / 100 : 0;
   const done = Math.max(0, (at + share) / STEPS.length);
@@ -201,6 +206,7 @@ function ask() {
   }
   if (a.kind === 'backup') return `<h2>Have you backed up ${esc(a.name)}?</h2>
     <p>An update keeps its data. A fresh backup covers you if something goes wrong.</p>
+    ${a.copied ? `<p>A copy of its data was just saved on this PC: ${esc(a.text)}. This app can’t put a copy back yet, so also use the app’s own backup.</p>` : `<p class="t-warn">This PC could not save a copy of its data: ${esc(a.text)}.</p>`}
     <p class="quiet">${a.last ? `You last said yes on ${fullDay(a.last)} at ${clock(a.last)}.` : 'You haven’t confirmed a backup here before.'}</p>
     <div class="actions"><button class="primary" data-answer="yes">Yes, continue</button><button data-answer="cancel">Not yet</button></div>`;
   if (a.kind === 'confirm') return `<h2>One question</h2><p>${esc(a.question)}</p><div class="actions"><button data-answer="yes">Yes</button><button data-answer="no">No</button></div>`;
@@ -216,6 +222,25 @@ function signIn() {
     <label class="field">Password<input name="password" type="password" autocomplete="off" required></label>
     <div class="actions"><button class="primary">Sign in</button><button type="button" data-do="page-apps">Cancel</button></div></form>
     <p class="small quiet">Your password goes only to Apple and is never saved. The sign-in is saved, encrypted, on this PC.</p>`;
+}
+
+/** What is kept on this PC for an app, besides the version it renews. */
+function kept(app) {
+  const at = S.copies[app.source_id], before = S.previous[app.source_id];
+  return (at ? `Its data was last saved on this PC on ${fullDay(at)} at ${clock(at)}.` : 'Its data was never saved on this PC.') + (before ? ` Version ${esc(before)} is kept to go back to.` : '');
+}
+
+function history() {
+  if (!S.history.length) return head('Nothing here yet', 'Renewals, updates and problems will be listed here.');
+  const days = Object.entries(Object.groupBy([...S.history].reverse(), past => fullDay(past.at)));
+  return head('History', 'The last 60 things this app did, newest first.') + days.map(([day, past]) => `<section><h3>${day}</h3><ul class="steps past">${past.map(p => `<li><span class="quiet">${clock(p.at)}</span><span class="${p.ok ? '' : 't-bad'}">${esc(p.text)}</span></li>`).join('')}</ul></section>`).join('');
+}
+
+function check() {
+  if (!S.check) return head('Not checked yet', 'This tests the iPhone, Apple and GitHub. It changes nothing.', 'Check everything', 'check');
+  const bad = S.check.filter(line => !line.ok).length;
+  return head(bad ? `${bad} of ${S.check.length} need a look` : 'Everything works', 'Nothing was changed.', 'Check again', 'check')
+    + `<dl class="facts lines">${S.check.map(line => `<dt>${esc(line.title)}</dt><dd class="${line.ok ? '' : 't-bad'}">${esc(line.text)}.</dd>`).join('')}</dl>`;
 }
 
 /** Where an app's new builds come from, and how the last look went. */
@@ -236,7 +261,10 @@ function settings() {
     ${row('Icon by the clock', 'Renewal runs either way, whenever the PC is awake.', pick('Icon by the clock', 'tray', s.tray, [['true', 'Show'], ['false', 'Hide']]))}
     ${row('Apple ID', S.account ? `${esc(S.account)}, signed in on this PC.` : 'Not signed in.', S.account ? `<button data-do="signout" ${off}>Sign out</button>` : '<button data-do="page-signin">Sign in</button>')}
     ${S.apps.map(a => row(esc(a.name), forgetting === a.id ? 'It stays on your iPhone, but stops opening when it expires.' : `Version ${esc(a.version)} (build ${esc(a.build)}). ${s.ask_first.includes(a.source_id) ? 'Asks about a backup before each update.' : 'New versions are found in Downloads\\IPAs.'}`, forgetting === a.id ? `<span class="actions"><button data-forget="${esc(a.id)}">Stop renewing</button><button data-do="keep">Keep</button></span>` : `<span class="actions"><select aria-label="New versions of ${esc(a.name)}" data-key="updates" data-id="${esc(a.source_id)}"><option value="on">Install new versions</option><option value="off" ${s.ask_first.includes(a.source_id) ? 'selected' : ''}>Only tell me</option></select><button data-ask-forget="${esc(a.id)}" ${off}>Stop renewing</button></span>`)
-      + row(`${esc(a.name)} builds from GitHub`, builds(a), `<input aria-label="GitHub repository of ${esc(a.name)}" data-key="builds" data-id="${esc(a.source_id)}" value="${esc(s.builds[a.source_id] ?? '')}" placeholder="owner/name" autocomplete="off" spellcheck="false">`)).join('')}
+      + row(`${esc(a.name)} builds from GitHub`, builds(a), `<input aria-label="GitHub repository of ${esc(a.name)}" data-key="builds" data-id="${esc(a.source_id)}" value="${esc(s.builds[a.source_id] ?? '')}" placeholder="owner/name" autocomplete="off" spellcheck="false">`)
+      + row(`${esc(a.name)} data and versions`, kept(a), `<span class="actions"><button data-app-job="copy" data-id="${esc(a.id)}" ${off}>Save data now</button>${S.previous[a.source_id] ? `<button data-app-job="back" data-id="${esc(a.id)}" ${off}>Go back</button>` : ''}</span>`)).join('')}
+    ${row('Crash reports', 'Copied from your iPhone every few hours, only for the apps here.', '<button data-do="crashes">Open folder</button>')}
+    ${row('Check everything', 'Tests the iPhone, Apple and GitHub. Changes nothing.', `<button data-do="check" ${off}>Check</button>`)}
     ${row('Saved app files', 'The last IPA of each app is kept, because renewing needs it.', '<button data-do="folder">Open folder</button>')}
     ${row('Quit', 'Closing the window keeps renewal running. Quitting stops it until you open the app again.', '<button data-do="quit">Quit</button>')}</div>`;
 }
@@ -249,6 +277,7 @@ const FILE = {
   night: ['New version', 'Installs tonight, 1 to 6 AM', 'Install now'],
   new: ['Not set up yet', '', 'Install'],
   installed: ['Installed'],
+  held: ['Left out', 'You went back from this version', 'Install'],
   spare: ['Skipped', 'Another file here is used instead'],
   older: ['Skipped', 'Your iPhone has a newer build'],
   unclear: ['Skipped', 'Its build number can’t be compared'],
@@ -286,17 +315,19 @@ function render(state) {
   const working = S.busy || S.ask, ready = page === 'apps' && !working;
   let view;
   if (page === 'settings') view = settings();
+  else if (page === 'history' && !S.ask) view = history();
   else if (S.ask) view = `<div class="stack">${ask()}</div>`;
   else if (S.busy) view = busy();
   else if (page === 'signin') view = `<div class="stack">${signIn()}</div>`;
   else if (page === 'files') view = files();
+  else if (page === 'check') view = check();
   else if (S.apps.length) view = status() + calendar();
   else if (S.account) view = head('No apps yet', 'Choose an IPA to install it. Renewal starts by itself afterwards.', 'Choose IPA', 'choose');
   else view = head('Sign in to start', 'Signing in once lets this app install and renew your own iPhone apps.', 'Sign in', 'page-signin');
   put('view', view);
   put('foot', ready && S.apps.length ? '<span class="small quiet">Drop an IPA here, or put a new version in Downloads\\IPAs.</span><span class="actions"><button data-do="renew">Renew all now</button><button data-do="choose">Choose IPA</button></span>'
     : page === 'files' && !working ? '<span class="small quiet">New versions go in Downloads\\IPAs. File names don’t matter.</span><span class="actions"><button data-do="inbox">Open folder</button><button data-do="choose">Choose IPA</button></span>'
-    : page !== 'settings' && S.busy?.next ? `<span class="small quiet">${esc(S.busy.next)} is next.</span>` : '');
+    : !['settings', 'history'].includes(page) && S.busy?.next ? `<span class="small quiet">${esc(S.busy.next)} is next.</span>` : '');
 }
 
 document.addEventListener('click', event => {
@@ -306,6 +337,8 @@ document.addEventListener('click', event => {
   if (d.page) { page = d.page; forgetting = null; render(); if (page === 'files') send({ do: 'look' }); }
   else if (d.do?.startsWith('page-')) { page = d.do.slice(5); render(); }
   else if (d.do === 'keep') { forgetting = null; render(); }
+  else if (d.do === 'check') { page = 'check'; S.check = null; send({ do: 'check' }); }
+  else if (d.appJob) { page = 'apps'; send({ do: d.appJob, id: d.id }); render(); }
   else if (d.do) send({ do: d.do });
   else if (d.install) send({ do: 'install', file: d.install });
   else if (d.askForget) { forgetting = d.askForget; render(); }

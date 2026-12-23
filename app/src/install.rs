@@ -13,7 +13,7 @@ use crate::host::{Host, Review, SharedHost, Step, Unattended};
 use crate::plan::{InstalledApp, Outcome};
 use crate::renew::{App, HOUR, Trouble};
 use crate::store::Store;
-use crate::{apple, phone, plan};
+use crate::{apple, inbox, phone, plan};
 
 /// How long to wait for a locked iPhone to come back to the Wi-Fi. It can be away for two minutes.
 const WAKE_WITHIN: Duration = Duration::from_secs(4 * 60);
@@ -257,8 +257,19 @@ pub async fn track(store: &Store, host: &dyn Host, ipa: &Path) -> Result<App> {
 }
 
 fn remember(store: &Store, ipa: &Path, app: &App) -> Result<()> {
-    store.save_ipa(&app.source_id, ipa)?;
+    let id = &app.source_id;
+    let old = inbox::read(&store.ipa(id)?).filter(|old| old.build != app.build);
+    store.save_ipa(id, ipa, old.is_some())?;
     let mut memory = store.memory()?;
+    if let Some(old) = old {
+        let label = format!("{} (build {})", old.version, old.build);
+        memory.previous.insert(id.clone(), label);
+    }
+    if let Some(held) = memory.held.get(id)
+        && !plan::is_newer(&app.build, held)
+    {
+        memory.held.remove(id);
+    }
     memory.keep(app.clone());
     store.save_memory(&memory)
 }

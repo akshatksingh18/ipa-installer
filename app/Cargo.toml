@@ -10,7 +10,7 @@ plume_core = { path = "../engine/plume_core", features = ["tweaks"] }
 plume_utils = { path = "../engine/plume_utils" }
 idevice.workspace = true
 plist.workspace = true
-tokio = { workspace = true, features = ["time"] }
+tokio = { workspace = true, features = ["io-util", "time"] }
 reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true

@@ -11,7 +11,7 @@ use dialoguer::{Input, Select};
 use ipa_installer::host::{SharedHost, Terminal};
 use ipa_installer::install::{self, Mode, is_ipa};
 use ipa_installer::store::Store;
-use ipa_installer::{apple, choose_tls, phone};
+use ipa_installer::{apple, choose_tls, github, phone};
 
 const HELP: &str = "\
 IPA Installer: installs an IPA on your iPhone with your own Apple ID.
@@ -21,6 +21,7 @@ IPA Installer: installs an IPA on your iPhone with your own Apple ID.
   ipa-installer track <ipa>       keep an app renewed that is already installed
   ipa-installer sign-in           sign in once and set up signing; nothing is installed
   ipa-installer check             test the iPhone connection and the way to Apple, no sign-in
+  ipa-installer export <folder>   write the last saved data of each app there, not encrypted
   ipa-installer test-sign <ipa>   unpack and sign a throwaway copy; no Apple ID, no iPhone
   ipa-installer sign-out          forget the saved Apple sign-in on this PC";
 
@@ -68,6 +69,7 @@ async fn run(args: &[String]) -> Result<()> {
         }
         ["sign-in"] => sign_in(&host).await,
         ["check"] => check().await,
+        ["export", folder] => export(Path::new(folder)),
         ["test-sign", ipa] => install::test_sign(Path::new(ipa)).await,
         ["sign-out"] => {
             let had_one = Store::open()?.forget_account()?;
@@ -106,6 +108,21 @@ async fn sign_in(host: &SharedHost) -> Result<()> {
     println!("Signing certificate");
     apple::certificate(&store, host.as_ref(), &session, &account.team_id).await?;
     println!("Ready. Updates can now run without asking for anything.");
+    Ok(())
+}
+
+/// Writes the newest copy of each app's data as a plain zip file.
+fn export(folder: &Path) -> Result<()> {
+    let store = Store::open()?;
+    for app in store.memory()?.apps {
+        let Some((at, zip)) = store.last_copy(&app.source_id)? else {
+            println!("  {}: nothing saved yet", app.name);
+            continue;
+        };
+        let file = folder.join(github::safe_name(&format!("{} {at}.zip", app.name)));
+        std::fs::write(&file, zip)?;
+        println!("  {}: {}", app.name, file.display());
+    }
     Ok(())
 }
 

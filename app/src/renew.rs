@@ -14,6 +14,8 @@ pub const DAY: i64 = 24 * HOUR;
 const NIGHT: Range<u32> = 1..6;
 /// An app with this little left no longer waits for the night.
 const URGENT: i64 = 2 * DAY;
+/// How many entries the history keeps. The page says so too.
+const HISTORY: usize = 60;
 
 /// An app this tool keeps renewed.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -95,6 +97,14 @@ impl Default for Settings {
     }
 }
 
+/// Something this app did or could not do, for the History page.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct Past {
+    pub at: i64,
+    pub ok: bool,
+    pub text: String,
+}
+
 /// Everything the window remembers between runs, besides the sign-in.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
 #[serde(default)]
@@ -106,6 +116,16 @@ pub struct Memory {
     pub backups: BTreeMap<String, i64>,
     /// The last build taken from GitHub, by source ID.
     pub fetched: BTreeMap<String, Last>,
+    /// Newest last.
+    pub history: Vec<Past>,
+    /// The version before the one on the iPhone, whose IPA is kept, by source ID.
+    pub previous: BTreeMap<String, String>,
+    /// The build a person went back from, by source ID. Only later ones install by themselves.
+    pub held: BTreeMap<String, String>,
+    /// The build that was last announced, by source ID.
+    pub announced: BTreeMap<String, String>,
+    /// When an app's data was last copied to this PC, by source ID.
+    pub copies: BTreeMap<String, i64>,
 }
 
 impl Memory {
@@ -114,6 +134,17 @@ impl Memory {
         self.apps.retain(|a| a.id != app.id);
         self.apps.push(app);
         self.apps.sort_by_key(|a| a.name.to_lowercase());
+    }
+
+    /// Adds to the history. A failure that repeats within a day counts once.
+    pub fn note(&mut self, at: i64, ok: bool, text: String) {
+        let again = |past: &Past| past.text == text && !past.ok && at - past.at < DAY;
+        if !ok && self.history.iter().any(again) {
+            return;
+        }
+        self.history.push(Past { at, ok, text });
+        let extra = self.history.len().saturating_sub(HISTORY);
+        self.history.drain(..extra);
     }
 
     pub fn soonest(&self) -> Option<i64> {
@@ -263,6 +294,21 @@ mod tests {
         assert_eq!(m.apps.len(), 2);
         assert_eq!(m.soonest(), Some(NOW + DAY));
         assert_eq!(m.apps[0].expires, NOW + 7 * DAY);
+    }
+
+    #[test]
+    fn the_history_stays_short_and_does_not_repeat_failures() {
+        let mut m = Memory::default();
+        m.note(NOW, false, "No".into());
+        m.note(NOW + HOUR, false, "No".into());
+        assert_eq!(m.history.len(), 1);
+        m.note(NOW + DAY, false, "No".into());
+        assert_eq!(m.history.len(), 2);
+        for _ in 0..100 {
+            m.note(NOW + DAY, true, "Renewed".into());
+        }
+        assert_eq!(m.history.len(), HISTORY);
+        assert!(m.history[0].ok);
     }
 
     #[test]
