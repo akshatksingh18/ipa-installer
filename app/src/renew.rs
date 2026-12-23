@@ -1,10 +1,19 @@
 //! When to renew, when to try again and when to alert. No I/O here, so it is all testable.
 //! Times are seconds since 1970.
 
+use std::collections::BTreeMap;
+use std::ops::Range;
+
 use serde::{Deserialize, Serialize};
+
+use crate::github::Last;
 
 pub const HOUR: i64 = 60 * 60;
 pub const DAY: i64 = 24 * HOUR;
+/// The hours that count as night. The page shows them too.
+const NIGHT: Range<u32> = 1..6;
+/// An app with this little left no longer waits for the night.
+const URGENT: i64 = 2 * DAY;
 
 /// An app this tool keeps renewed.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -45,23 +54,43 @@ pub enum Alerts {
     Every,
 }
 
+/// When apps may be updated and renewed by themselves: both close the app on the iPhone.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Hours {
+    #[default]
+    Any,
+    Night,
+}
+
+impl Hours {
+    pub fn open(self, hour: u32) -> bool {
+        self == Hours::Any || NIGHT.contains(&hour)
+    }
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(default)]
 pub struct Settings {
     pub when: When,
+    pub hours: Hours,
     pub alerts: Alerts,
     pub tray: bool,
     /// Source IDs of apps whose newer versions are only announced, not installed.
     pub ask_first: Vec<String>,
+    /// The GitHub repository (`owner/name`) that builds each app, by source ID.
+    pub builds: BTreeMap<String, String>,
 }
 
 impl Default for Settings {
     fn default() -> Self {
         Self {
             when: When::default(),
+            hours: Hours::default(),
             alerts: Alerts::default(),
             tray: true,
             ask_first: Vec::new(),
+            builds: BTreeMap::new(),
         }
     }
 }
@@ -73,6 +102,10 @@ pub struct Memory {
     pub apps: Vec<App>,
     pub settings: Settings,
     pub last_alert: Option<i64>,
+    /// When the person last said an app was backed up, by source ID.
+    pub backups: BTreeMap<String, i64>,
+    /// The last build taken from GitHub, by source ID.
+    pub fetched: BTreeMap<String, Last>,
 }
 
 impl Memory {
@@ -97,6 +130,15 @@ impl Memory {
             .cloned()
             .collect();
         due.sort_by_key(|a| a.expires);
+        due
+    }
+
+    /// The due apps that may be renewed at this hour.
+    pub fn due_at(&self, now: i64, hour: u32) -> Vec<App> {
+        let mut due = self.due(now);
+        if !self.settings.hours.open(hour) {
+            due.retain(|a| a.expires - now <= URGENT);
+        }
         due
     }
 }
@@ -203,6 +245,18 @@ mod tests {
     }
 
     #[test]
+    fn at_night_only_an_urgent_app_does_not_wait() {
+        let mut m = memory(vec![app("soon", 2 * DAY), app("due", 3 * DAY)]);
+        assert_eq!(m.due_at(NOW, 14).len(), 2);
+        m.settings.hours = Hours::Night;
+        let names: Vec<_> = m.due_at(NOW, 14).into_iter().map(|a| a.name).collect();
+        assert_eq!(names, ["soon"]);
+        assert_eq!(m.due_at(NOW, 1).len(), 2);
+        assert_eq!(m.due_at(NOW, 5).len(), 2);
+        assert_eq!(m.due_at(NOW, 6).len(), 1);
+    }
+
+    #[test]
     fn keeping_an_app_again_replaces_it() {
         let mut m = memory(vec![app("a", DAY), app("b", DAY)]);
         m.keep(app("a", 7 * DAY));
@@ -260,6 +314,8 @@ mod tests {
         let m: Memory = serde_json::from_str(r#"{"apps":[]}"#).unwrap();
         assert!(m.settings.tray);
         assert_eq!(m.settings.when, When::Three);
+        assert_eq!(m.settings.hours, Hours::Any);
+        assert!(m.settings.builds.is_empty() && m.backups.is_empty());
         let m: Memory = serde_json::from_str(r#"{"settings":{"tray":false}}"#).unwrap();
         assert!(!m.settings.tray && m.settings.ask_first.is_empty());
     }

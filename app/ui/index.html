@@ -76,7 +76,7 @@ button:disabled, button:disabled:hover { background: var(--soft); color: var(--q
 .steps { list-style: none; display: grid; gap: .5rem; } .steps li { display: flex; justify-content: space-between; gap: 1rem; border-top: 1px solid var(--line); padding-top: .5rem; }
 .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.25rem; align-items: start; }
 .facts { display: grid; grid-template-columns: 9rem minmax(0, 1fr); gap: .5rem 1rem; } .facts dt { color: var(--quiet); }
-.field { display: grid; gap: .3rem; max-width: 22rem; } .field input, select { font: inherit; height: 2.5rem; padding-inline: .7rem; border: 1px solid var(--edge); border-radius: var(--r); background: var(--surface); color: var(--ink); max-width: 100%; }
+.field { display: grid; gap: .3rem; max-width: 22rem; } .field input, .set input, select { font: inherit; height: 2.5rem; padding-inline: .7rem; border: 1px solid var(--edge); border-radius: var(--r); background: var(--surface); color: var(--ink); max-width: 100%; }
 .set { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .5rem 1.5rem; padding-block: .9rem; border-top: 1px solid var(--line); } .set > div { flex: 1 1 18rem; }
 @media (max-width: 44rem) {
   .pair { grid-template-columns: minmax(0, 1fr); }
@@ -94,6 +94,8 @@ button:disabled, button:disabled:hover { background: var(--soft); color: var(--q
 .files li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 15rem) 6rem; gap: .25rem 1.25rem; align-items: center; min-height: 4rem; padding-block: .5rem; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
 .files button { justify-self: end; } .files .off { color: var(--quiet); }
 @media (max-width: 44rem) { .files li { grid-template-columns: minmax(0, 1fr); } .files button { justify-self: start; } }
+/* Settings: a repository name is longer than a choice */
+.set input { width: 18rem; }
 body.drop .app { outline: 3px solid var(--accent); outline-offset: -3px; }
 </style>
 </head>
@@ -113,6 +115,9 @@ const drawn = {};
 /** Replaces a part only when it changed, so typing and focus survive progress updates. */
 function put(id, html) {
   if (drawn[id] === html) return;
+  // Not while a setting is being typed.
+  const typed = document.activeElement;
+  if (id === 'view' && typed?.dataset?.key && typed.value !== typed.defaultValue && typed.tagName === 'INPUT') return;
   drawn[id] = html;
   const part = document.getElementById(id);
   part.innerHTML = html;
@@ -132,12 +137,16 @@ const quiet = () => {
 const leftText = n => n === 0 ? 'Expired' : n === 1 ? '1 day left' : `${n} days left`;
 const weekday = seconds => new Date(seconds * 1000).toLocaleDateString('en-US', { weekday: 'long' });
 const fullDay = seconds => new Date(seconds * 1000).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
+const clock = seconds => new Date(seconds * 1000).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
 const names = apps => apps.length < 2 ? apps.map(a => a.name).join() : apps.slice(0, -1).map(a => a.name).join(', ') + ' and ' + apps.at(-1).name;
 const allApps = n => n === 1 ? S.apps[0].name : n === 2 ? 'Both apps' : `All ${n} apps`;
 
 function head(title, text, button, action, tone = '') {
   return `<div class="head ${tone}"><div><h2>${esc(title)}</h2><p>${esc(text)}</p></div>${button ? `<button class="primary" data-do="${action}">${button}</button>` : ''}</div>`;
 }
+
+// Night is 1 to 6 AM, as in renew.rs. True while apps are left alone until then.
+const night = () => S.settings.hours === 'night' && !(new Date().getHours() >= 1 && new Date().getHours() < 6);
 
 function status() {
   const soonest = Math.min(...S.apps.map(a => a.expires)), dead = S.apps.filter(a => daysLeft(a.expires) === 0);
@@ -148,7 +157,7 @@ function status() {
   if (S.problem) return head('Renewal isn’t working yet', `${S.problem.text}. It will try again by itself.${until}`.replace('..', '.'), 'Try now', 'retry', tone);
   if (dead.length) return head(`${names(dead)} ${dead.length === 1 ? 'has' : 'have'} expired`, 'Renew to open again. Don’t delete it: its data is still on your iPhone.', 'Renew now', 'renew', 'bad');
   const next = soonest - S.lead_days * DAY;
-  const when = next <= now() ? 'Renewing shortly.' : `Next renewal: ${fullDay(next)}.`;
+  const when = next <= now() ? (night() && soonest - now() > 2 * DAY ? 'Renewing tonight.' : 'Renewing shortly.') : `Next renewal: ${fullDay(next)}.`;
   return head(`${allApps(S.apps.length)} ${S.apps.length === 1 ? 'is' : 'are'} up to date`, `${when} Nothing for you to do.`);
 }
 
@@ -190,6 +199,10 @@ function ask() {
       ${r.warnings.length ? `<ul class="warnings">${r.warnings.map(w => `<li>${esc(w)}</li>`).join('')}</ul>` : ''}
       <div class="actions"><button class="${r.warnings.length ? '' : 'primary'}" data-answer="yes">${r.now ? 'Update app' : 'Install app'}</button>${cancel}</div>`;
   }
+  if (a.kind === 'backup') return `<h2>Have you backed up ${esc(a.name)}?</h2>
+    <p>An update keeps its data. A fresh backup covers you if something goes wrong.</p>
+    <p class="quiet">${a.last ? `You last said yes on ${fullDay(a.last)} at ${clock(a.last)}.` : 'You haven’t confirmed a backup here before.'}</p>
+    <div class="actions"><button class="primary" data-answer="yes">Yes, continue</button><button data-answer="cancel">Not yet</button></div>`;
   if (a.kind === 'confirm') return `<h2>One question</h2><p>${esc(a.question)}</p><div class="actions"><button data-answer="yes">Yes</button><button data-answer="no">No</button></div>`;
   if (a.kind === 'choose') return `<h2>${esc(a.question)}</h2><div class="actions">${a.items.map((item, i) => `<button data-answer="pick" data-value="${i}">${esc(item)}</button>`).join('')}${cancel}</div>`;
   return `<h2>Enter the code</h2><p class="quiet">${a.sms ? 'Apple sent it in a text message.' : 'Your iPhone or another Apple device is showing it.'}</p>
@@ -205,15 +218,25 @@ function signIn() {
     <p class="small quiet">Your password goes only to Apple and is never saved. The sign-in is saved, encrypted, on this PC.</p>`;
 }
 
+/** Where an app's new builds come from, and how the last look went. */
+function builds(app) {
+  if (!S.settings.builds[app.source_id]) return 'Type its repository to download new builds that passed their checks.';
+  const last = S.github[app.source_id];
+  if (!last) return 'Checking now.';
+  return last.problem ? `<span class="t-bad">${esc(last.problem)}.</span>` : `Checked at ${clock(last.at)}. Looks every 15 minutes.`;
+}
+
 function settings() {
   const row = (title, text, control) => `<div class="set"><div><h3>${title}</h3><p class="small quiet">${text}</p></div>${control}</div>`;
   const pick = (label, key, value, options) => `<select aria-label="${label}" data-key="${key}">${options.map(([v, text]) => `<option value="${v}" ${v === String(value) ? 'selected' : ''}>${text}</option>`).join('')}</select>`;
   const s = S.settings, off = S.busy ? 'disabled' : '';
   return `<div>${row('Renew apps', s.when === 'daily' ? 'Signs in to Apple every day, so apps usually have 6 to 7 days left.' : 'Leaves three days to keep trying if the iPhone is away.', pick('Renew apps', 'when', s.when, [['three', 'At 3 days left'], ['daily', 'Every day']]))}
+    ${row('Update and renew', s.hours === 'night' ? 'Both close the app, so they wait for the night. With 2 days left, an app no longer waits.' : 'Both close the app on your iPhone for a moment, even while you use it.', pick('Update and renew', 'hours', s.hours, [['any', 'At any time'], ['night', 'At night, 1 to 6 AM']]))}
     ${row('Alerts', 'Problems and new versions always alert you.', pick('Alerts', 'alerts', s.alerts, [['needed', 'Only problems'], ['every', 'Problems and renewals']]))}
     ${row('Icon by the clock', 'Renewal runs either way, whenever the PC is awake.', pick('Icon by the clock', 'tray', s.tray, [['true', 'Show'], ['false', 'Hide']]))}
     ${row('Apple ID', S.account ? `${esc(S.account)}, signed in on this PC.` : 'Not signed in.', S.account ? `<button data-do="signout" ${off}>Sign out</button>` : '<button data-do="page-signin">Sign in</button>')}
-    ${S.apps.map(a => row(esc(a.name), forgetting === a.id ? 'It stays on your iPhone, but stops opening when it expires.' : `Version ${esc(a.version)} (build ${esc(a.build)}). New versions are found in Downloads\\IPAs.`, forgetting === a.id ? `<span class="actions"><button data-forget="${esc(a.id)}">Stop renewing</button><button data-do="keep">Keep</button></span>` : `<span class="actions"><select aria-label="New versions of ${esc(a.name)}" data-key="updates" data-id="${esc(a.source_id)}"><option value="on">Install new versions</option><option value="off" ${s.ask_first.includes(a.source_id) ? 'selected' : ''}>Only tell me</option></select><button data-ask-forget="${esc(a.id)}" ${off}>Stop renewing</button></span>`)).join('')}
+    ${S.apps.map(a => row(esc(a.name), forgetting === a.id ? 'It stays on your iPhone, but stops opening when it expires.' : `Version ${esc(a.version)} (build ${esc(a.build)}). ${s.ask_first.includes(a.source_id) ? 'Asks about a backup before each update.' : 'New versions are found in Downloads\\IPAs.'}`, forgetting === a.id ? `<span class="actions"><button data-forget="${esc(a.id)}">Stop renewing</button><button data-do="keep">Keep</button></span>` : `<span class="actions"><select aria-label="New versions of ${esc(a.name)}" data-key="updates" data-id="${esc(a.source_id)}"><option value="on">Install new versions</option><option value="off" ${s.ask_first.includes(a.source_id) ? 'selected' : ''}>Only tell me</option></select><button data-ask-forget="${esc(a.id)}" ${off}>Stop renewing</button></span>`)
+      + row(`${esc(a.name)} builds from GitHub`, builds(a), `<input aria-label="GitHub repository of ${esc(a.name)}" data-key="builds" data-id="${esc(a.source_id)}" value="${esc(s.builds[a.source_id] ?? '')}" placeholder="owner/name" autocomplete="off" spellcheck="false">`)).join('')}
     ${row('Saved app files', 'The last IPA of each app is kept, because renewing needs it.', '<button data-do="folder">Open folder</button>')}
     ${row('Quit', 'Closing the window keeps renewal running. Quitting stops it until you open the app again.', '<button data-do="quit">Quit</button>')}</div>`;
 }
@@ -223,6 +246,7 @@ const FILE = {
   failed: ['Didn’t install', '', 'Try now', 'retry'],
   ask: ['New version', 'Set to “Only tell me”', 'Install'],
   waiting: ['New version'],
+  night: ['New version', 'Installs tonight, 1 to 6 AM', 'Install now'],
   new: ['Not set up yet', '', 'Install'],
   installed: ['Installed'],
   spare: ['Skipped', 'Another file here is used instead'],
@@ -235,14 +259,16 @@ const waits = () => !S.account ? 'once you sign in to Apple' : S.phone === 'none
 
 function files() {
   const first = S.files[0], same = S.files.filter(f => f.status === first?.status), one = same.length === 1;
-  if (!first) return head('No IPA files yet', 'Put one in Downloads\\IPAs and it shows up here with the app it belongs to.');
+  const trouble = S.apps.filter(a => S.github[a.source_id]?.problem).map(a => `<p class="small t-bad">No new ${esc(a.name)} builds from GitHub: ${esc(S.github[a.source_id].problem)}.</p>`).join('');
+  if (!first) return head('No IPA files yet', 'Put one in Downloads\\IPAs and it shows up here with the app it belongs to.') + trouble;
   const title = {
     failed: () => [one ? `${fileName(first)} didn’t install` : `${same.length} new versions didn’t install`, 'It tries again by itself. The version on your iPhone still works.'],
     ask: () => [one ? `${fileName(first)} is waiting for you` : `${same.length} new versions are waiting for you`, 'You asked to be told first. Install when you’re ready.'],
     waiting: () => [one ? `${fileName(first)} is ready` : `${same.length} new versions are ready`, `${one ? 'Installs by itself' : 'They install by themselves'} ${waits()}.`],
+    night: () => [one ? `${fileName(first)} installs tonight` : `${same.length} new versions install tonight`, 'Between 1 and 6 AM. Nothing for you to do.'],
     new: () => [one ? `${first.app ?? 'One app'} isn’t set up yet` : `${same.length} files aren’t set up yet`, 'Install an app once. After that, new versions install by themselves.'],
   }[first.status]?.() ?? [same.length === S.files.length && first.status === 'installed' ? 'All files are installed' : 'Nothing to install', 'Nothing for you to do.'];
-  return head(...title) + `<ul class="files">${S.files.map(f => {
+  return head(...title) + trouble + `<ul class="files">${S.files.map(f => {
     const [label, text, button, action] = FILE[f.status], note = f.note ?? (f.status === 'waiting' ? `Installs ${waits()}` : text);
     const off = ['spare', 'older', 'unclear', 'unreadable'].includes(f.status);
     const does = action ? `data-do="${action}"` : `data-install="${esc(f.file)}" class="primary"`;
@@ -300,7 +326,8 @@ document.addEventListener('submit', event => {
 });
 document.addEventListener('change', event => {
   const { key, id } = event.target.dataset, value = event.target.value;
-  if (key) send({ do: 'set', change: { key, value: key === 'tray' ? value === 'true' : key === 'updates' ? { id, on: value === 'on' } : value } });
+  if (key === 'builds') event.target.defaultValue = value;
+  if (key) send({ do: 'set', change: { key, value: key === 'tray' ? value === 'true' : key === 'updates' ? { id, on: value === 'on' } : key === 'builds' ? { id, repo: value } : value } });
 });
 // Files may have changed while another window was in front.
 window.addEventListener('focus', () => { if (page === 'files') send({ do: 'look' }); });

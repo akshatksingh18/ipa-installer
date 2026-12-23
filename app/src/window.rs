@@ -22,7 +22,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWi
 use wry::{DragDropEvent, NewWindowResponse, WebContext, WebView, WebViewBuilder};
 
 use crate::install::is_ipa;
-use crate::renew::{self, DAY};
+use crate::renew::{self, DAY, Hours};
 use crate::store::Store;
 use crate::view::{Alert, Answer, Change, Command, Event, State};
 use crate::{choose_tls, inbox, now, worker};
@@ -430,6 +430,9 @@ fn tray_text(state: &State, now: i64) -> String {
         return format!("Not renewed yet: {}", renew::left_text(soonest, now));
     }
     match renew::days_left(soonest - state.lead_days * DAY, now) {
+        0 if state.settings.hours == Hours::Night && soonest - now > 2 * DAY => {
+            "Renewing tonight".into()
+        }
         0 => "Renewing shortly".into(),
         1 => "Next renewal: within a day".into(),
         days => format!("Next renewal: in {days} days"),
@@ -517,6 +520,7 @@ mod tests {
             r#"{"do":"look"}"#,
             r#"{"do":"install","file":"App-1.0.ipa"}"#,
             r#"{"do":"inbox"}"#,
+            r#"{"do":"set","change":{"key":"builds","value":{"id":"a","repo":"me/app"}}}"#,
             r#"{"do":"forget","id":"com.example.app.TEAM123456"}"#,
         ] {
             assert!(serde_json::from_str::<PageMessage>(text).is_ok(), "{text}");

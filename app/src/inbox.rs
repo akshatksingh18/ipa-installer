@@ -81,7 +81,7 @@ impl Inbox {
     }
 }
 
-fn read(path: &Path) -> Option<Ipa> {
+pub fn read(path: &Path) -> Option<Ipa> {
     let mut archive = ZipArchive::new(std::fs::File::open(path).ok()?).ok()?;
     let index = (0..archive.len()).find(|&i| {
         archive
@@ -122,12 +122,14 @@ pub fn updates(apps: &[App], ipas: &[Ipa]) -> Vec<(App, Ipa)> {
         .collect()
 }
 
-/// Every file with its app and what happens to it. `failure` says why an update did not install.
+/// Every file with its app and what happens to it. `failure` says why an update did not install,
+/// and `waits` whether an app is left alone until the night.
 pub fn list(
     apps: &[App],
     ask_first: &[String],
     found: &Found,
     failure: impl Fn(&Ipa) -> Option<String>,
+    waits: impl Fn(&App) -> bool,
 ) -> Vec<File> {
     let next = updates(apps, &found.ipas);
     let mut files: Vec<File> = found
@@ -146,6 +148,7 @@ pub fn list(
                         note = failure(ipa);
                         match note {
                             Some(_) => FileStatus::Failed,
+                            None if waits(app) => FileStatus::Night,
                             None => FileStatus::Waiting,
                         }
                     }
@@ -181,10 +184,34 @@ fn file_name(path: &Path) -> String {
         .into_owned()
 }
 
+/// Makes a small IPA of the app `a` for tests.
+#[cfg(test)]
+pub fn write_ipa(path: &Path, build: &str) {
+    let mut zip = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
+    let plist = |id: &str| {
+        let mut info = plist::Dictionary::new();
+        info.insert("CFBundleIdentifier".into(), id.into());
+        info.insert("CFBundleShortVersionString".into(), "2.0".into());
+        info.insert("CFBundleVersion".into(), build.into());
+        let mut bytes = Vec::new();
+        plist::Value::Dictionary(info)
+            .to_writer_xml(&mut bytes)
+            .unwrap();
+        bytes
+    };
+    for (name, id) in [
+        ("Payload/A.app/PlugIns/W.appex/Info.plist", "a.widget"),
+        ("Payload/A.app/Info.plist", "a"),
+    ] {
+        zip.start_file(name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        std::io::Write::write_all(&mut zip, &plist(id)).unwrap();
+    }
+    zip.finish().unwrap();
+}
+
 #[cfg(test)]
 mod tests {
-    use std::io::Write;
-
     use super::*;
 
     fn ipa(source_id: &str, build: &str) -> Ipa {
@@ -234,12 +261,20 @@ mod tests {
                 ipa("asks", "2"),
                 ipa("fails", "2"),
                 ipa("other", "1"),
+                ipa("sleeps", "2"),
             ],
             unreadable: vec!["C.ipa".into()],
         };
-        let apps = [app("a", "9"), app("asks", "1"), app("fails", "1")];
+        let apps = [
+            app("a", "9"),
+            app("asks", "1"),
+            app("fails", "1"),
+            app("sleeps", "1"),
+        ];
         let failure = |ipa: &Ipa| (ipa.source_id == "fails").then(|| "Apple said no".into());
-        let files = list(&apps, &["asks".into()], &found, failure);
+        let files = list(&apps, &["asks".into()], &found, failure, |app| {
+            app.source_id == "sleeps"
+        });
         let seen: Vec<_> = files.iter().map(|f| (f.status, f.file.as_str())).collect();
         assert_eq!(
             seen,
@@ -247,6 +282,7 @@ mod tests {
                 (FileStatus::Failed, "fails-2.ipa"),
                 (FileStatus::Ask, "asks-2.ipa"),
                 (FileStatus::Waiting, "a-11.ipa"),
+                (FileStatus::Night, "sleeps-2.ipa"),
                 (FileStatus::New, "other-1.ipa"),
                 (FileStatus::Installed, "a-9.ipa"),
                 (FileStatus::Spare, "a-10.ipa"),
@@ -257,31 +293,7 @@ mod tests {
         );
         assert_eq!(files[0].note.as_deref(), Some("Apple said no"));
         assert_eq!(files[0].app.as_deref(), Some("App"));
-        assert_eq!(files[3].app.as_deref(), Some("From the file"));
-    }
-
-    fn write_ipa(path: &Path, build: &str) {
-        let mut zip = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
-        let plist = |id: &str| {
-            let mut info = plist::Dictionary::new();
-            info.insert("CFBundleIdentifier".into(), id.into());
-            info.insert("CFBundleShortVersionString".into(), "2.0".into());
-            info.insert("CFBundleVersion".into(), build.into());
-            let mut bytes = Vec::new();
-            plist::Value::Dictionary(info)
-                .to_writer_xml(&mut bytes)
-                .unwrap();
-            bytes
-        };
-        for (name, id) in [
-            ("Payload/A.app/PlugIns/W.appex/Info.plist", "a.widget"),
-            ("Payload/A.app/Info.plist", "a"),
-        ] {
-            zip.start_file(name, zip::write::SimpleFileOptions::default())
-                .unwrap();
-            zip.write_all(&plist(id)).unwrap();
-        }
-        zip.finish().unwrap();
+        assert_eq!(files[4].app.as_deref(), Some("From the file"));
     }
 
     #[test]

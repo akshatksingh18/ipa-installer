@@ -1,12 +1,12 @@
 //! Does all the work behind the window on one thread: watches for the iPhone, renews apps in time,
 //! tries again after failures and carries questions to the window.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, TryRecvError, channel};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -14,19 +14,24 @@ use anyhow::{Context, Result, anyhow, bail};
 use plume_core::auth::{TwoFactorAction, TwoFactorMethod, TwoFactorRequest};
 use tokio::runtime::Runtime;
 
+use crate::github::{self, Download, Last};
 use crate::host::{Host, Review, SharedHost, Step};
 use crate::inbox::{self, Inbox, Ipa};
 use crate::install::{self, Mode, Stop};
 use crate::renew::{self, Alerts, App, DAY, Trouble};
 use crate::store::Store;
 use crate::view::{
-    Alert, Answer, Ask, Busy, Change, Command, Event, Message, Phone, Problem, State,
+    Alert, Answer, Ask, Busy, Change, Checked, Command, Event, Message, Phone, Problem, State,
 };
-use crate::{apple, now, phone};
+use crate::{apple, local_hour, now, phone};
 
 const LOOK_EVERY: Duration = Duration::from_secs(60);
 /// A locked iPhone leaves the Wi-Fi and is back for only about half a minute at a time.
 const LOOK_AGAIN: Duration = Duration::from_secs(5);
+/// Seconds between looks at GitHub, and between those that opening the Files page causes.
+const GITHUB_EVERY: i64 = 15 * 60;
+const GITHUB_AGAIN: i64 = 60;
+const GITHUB_WITHIN: i64 = 10 * 60;
 const ANSWER_WITHIN: Duration = Duration::from_secs(10 * 60);
 const RENEW_WITHIN: Duration = Duration::from_secs(20 * 60);
 const LOG_LIMIT: u64 = 256 * 1024;
@@ -54,6 +59,10 @@ pub fn start(commands: Receiver<Command>, answers: Receiver<Answer>, publish: Pu
                 present: false,
                 inbox: Inbox::default(),
                 tried: HashMap::new(),
+                hurry: None,
+                checking: None,
+                checked: 0,
+                refused: HashMap::new(),
             }
             .run(&commands),
             Err(error) => host.finish(false, format!("{error:#}")),
@@ -72,7 +81,29 @@ struct Worker {
     present: bool,
     inbox: Inbox,
     /// Newer versions that were announced or failed to install, by file and build.
-    tried: HashMap<(PathBuf, String), (Trouble, i64, String)>,
+    tried: HashMap<UpdateKey, (Trouble, i64, String)>,
+    /// Set by "Try now": the next look does not wait for the night. Holds the failed updates.
+    hurry: Option<HashSet<UpdateKey>>,
+    checking: Option<Checking>,
+    /// When the last look at GitHub started.
+    checked: i64,
+    /// Builds from GitHub that cannot be used, by source ID, with the reason.
+    refused: HashMap<String, (u64, String)>,
+}
+
+/// The file and the build in it.
+type UpdateKey = (PathBuf, String);
+
+/// A look at GitHub on its own thread, so a slow download never holds up renewal.
+struct Checking {
+    since: i64,
+    results: Receiver<Checkup>,
+}
+
+struct Checkup {
+    source_id: String,
+    repo: String,
+    result: Result<Option<Download>>,
 }
 
 impl Worker {
@@ -81,9 +112,16 @@ impl Worker {
         self.refresh();
         loop {
             self.look();
-            let pause = if self.present { LOOK_EVERY } else { LOOK_AGAIN };
+            let settled = self.present && self.checking.is_none();
+            let pause = if settled { LOOK_EVERY } else { LOOK_AGAIN };
             let command = match commands.recv_timeout(pause) {
-                Ok(Command::Look) | Err(RecvTimeoutError::Timeout) => continue,
+                Ok(Command::Look) => {
+                    if now() - self.checked > GITHUB_AGAIN {
+                        self.checked = 0;
+                    }
+                    continue;
+                }
+                Err(RecvTimeoutError::Timeout) => continue,
                 Ok(command) => command,
                 Err(RecvTimeoutError::Disconnected) => return,
             };
@@ -97,7 +135,9 @@ impl Worker {
                 Command::Dismiss | Command::Look => {}
                 Command::Retry => {
                     self.failed = None;
-                    self.tried.clear();
+                    // Announced versions have no text and still wait for a person.
+                    let failed = self.tried.drain().filter(|(_, tried)| !tried.2.is_empty());
+                    self.hurry = Some(failed.map(|(key, _)| key).collect());
                 }
                 Command::RenewAll => {
                     let apps = self.memory(|memory| memory.apps.clone());
@@ -110,25 +150,56 @@ impl Worker {
                         self.host.finish(false, format!("{error:#}"));
                     }
                 }
-                Command::Set(change) => {
-                    // Look at waiting versions again under the new choice.
-                    self.tried.clear();
-                    self.memory(|memory| match change {
-                        Change::When(when) => memory.settings.when = when,
-                        Change::Alerts(alerts) => memory.settings.alerts = alerts,
-                        Change::Tray(tray) => memory.settings.tray = tray,
-                        Change::Updates { id, on } => {
-                            memory.settings.ask_first.retain(|a| *a != id);
-                            if !on {
-                                memory.settings.ask_first.push(id);
-                            }
-                        }
-                    })
-                }
+                Command::Set(change) => self.set(change),
                 Command::Forget(id) => self.forget(&id),
             }
             self.refresh();
         }
+    }
+
+    fn set(&mut self, change: Change) {
+        // Look at waiting versions again under the new choice.
+        self.tried.clear();
+        if let Change::Builds { id, repo } = change {
+            return self.link(id, &repo);
+        }
+        self.memory(|memory| match change {
+            Change::When(when) => memory.settings.when = when,
+            Change::Hours(hours) => memory.settings.hours = hours,
+            Change::Alerts(alerts) => memory.settings.alerts = alerts,
+            Change::Tray(tray) => memory.settings.tray = tray,
+            Change::Updates { id, on } => {
+                memory.settings.ask_first.retain(|a| *a != id);
+                if !on {
+                    memory.settings.ask_first.push(id);
+                }
+            }
+            Change::Builds { .. } => {}
+        });
+    }
+
+    /// Remembers which GitHub repository builds an app, or that none does.
+    fn link(&mut self, id: String, text: &str) {
+        let repo = github::repository(text);
+        if repo.is_none() && !text.trim().is_empty() {
+            let text = "Write the GitHub repository as owner/name.";
+            return self.host.finish(false, text.into());
+        }
+        self.refused.remove(&id);
+        self.host.change(|state| {
+            state.github.remove(&id);
+        });
+        self.memory(|memory| {
+            // Another repository numbers its files differently.
+            if let Some(last) = memory.fetched.get_mut(&id) {
+                last.id = 0;
+            }
+            match repo {
+                Some(repo) => memory.settings.builds.insert(id, repo),
+                None => memory.settings.builds.remove(&id),
+            };
+        });
+        self.checked = 0;
     }
 
     /// Reads the saved memory, lets `edit` change it, and saves it when it did.
@@ -174,18 +245,153 @@ impl Worker {
             .map(|dir| self.inbox.look(&dir))
             .unwrap_or_default();
         let memory = self.memory(|memory| memory.clone());
-        let files = inbox::list(&memory.apps, &memory.settings.ask_first, &found, |ipa| {
+        let failure = |ipa: &Ipa| {
             // Without the iPhone or a network it simply waits.
             match self.tried.get(&(ipa.path.clone(), ipa.build.clone())) {
                 Some((Trouble::SignIn | Trouble::Other, _, text)) => Some(text.clone()),
                 _ => None,
             }
-        });
+        };
+        let open = memory.settings.hours.open(local_hour());
+        let due = memory.due_at(now(), local_hour());
+        let waits = |app: &App| !open && !due.contains(app);
+        let ask_first = &memory.settings.ask_first;
+        let files = inbox::list(&memory.apps, ask_first, &found, failure, waits);
         self.host.change(|state| state.files = files);
     }
 
+    /// Starts a look at GitHub when it is time, and puts what an earlier one found in
+    /// Downloads\IPAs, where it is handled like any other file.
+    fn fetch(&mut self) {
+        let mut found = Vec::new();
+        if let Some(checking) = &self.checking {
+            let done = loop {
+                match checking.results.try_recv() {
+                    Ok(checkup) => found.push(checkup),
+                    Err(TryRecvError::Empty) => break now() - checking.since > GITHUB_WITHIN,
+                    Err(TryRecvError::Disconnected) => break true,
+                }
+            };
+            if done {
+                self.checking = None;
+            }
+        }
+        for checkup in found {
+            self.take(checkup);
+        }
+
+        // A clock that was set back must not stop the looks.
+        let recent = (0..GITHUB_EVERY).contains(&(now() - self.checked));
+        if self.checking.is_some() || recent {
+            return;
+        }
+        self.checked = now();
+        let memory = self.memory(|memory| memory.clone());
+        let mut wanted = Vec::new();
+        for app in &memory.apps {
+            if let Some(repo) = memory.settings.builds.get(&app.source_id) {
+                let refused = self.refused.get(&app.source_id).map(|(id, _)| *id);
+                let last = memory.fetched.get(&app.source_id).map(|last| last.id);
+                wanted.push((app.source_id.clone(), repo.clone(), refused.or(last)));
+            }
+        }
+        if wanted.is_empty() {
+            return;
+        }
+        let (send, results) = channel();
+        std::thread::spawn(move || {
+            for (source_id, repo, known) in wanted {
+                let result = github::newest(&repo, known);
+                let checkup = Checkup {
+                    source_id,
+                    repo,
+                    result,
+                };
+                if send.send(checkup).is_err() {
+                    return;
+                }
+            }
+        });
+        self.checking = Some(Checking {
+            since: now(),
+            results,
+        });
+    }
+
+    fn take(&mut self, checkup: Checkup) {
+        let id = checkup.source_id;
+        let memory = self.memory(|memory| memory.clone());
+        let app = memory.apps.iter().find(|app| app.source_id == id);
+        // The app or its repository may have changed in the meantime.
+        let (Some(app), true) = (app, memory.settings.builds.get(&id) == Some(&checkup.repo))
+        else {
+            return;
+        };
+        let problem = match checkup.result {
+            Ok(None) => self.refused.get(&id).map(|(_, text)| text.clone()),
+            Ok(Some(download)) => match self.store_build(app, &download, memory.fetched.get(&id)) {
+                Ok(()) => {
+                    self.refused.remove(&id);
+                    None
+                }
+                Err(error) => {
+                    let text = format!("{error:#}");
+                    self.refused.insert(id.clone(), (download.id, text.clone()));
+                    Some(text)
+                }
+            },
+            Err(error) => Some(format!("{error:#}")),
+        };
+        let mut before = None;
+        self.host.change(|state| {
+            let checked = Checked {
+                at: now(),
+                problem: problem.clone(),
+            };
+            before = state.github.insert(id, checked);
+        });
+        if let Some(problem) = problem
+            && before.and_then(|b| b.problem).as_ref() != Some(&problem)
+        {
+            self.host.say(&format!(
+                "No new build of {} from GitHub: {problem}",
+                app.name
+            ));
+        }
+    }
+
+    fn store_build(&self, app: &App, download: &Download, before: Option<&Last>) -> Result<()> {
+        let dir = inbox::place().context("The Downloads folder was not found")?;
+        let placed = github::place(&dir, app, download)?;
+        let last = if placed.is_some() {
+            self.host
+                .say(&format!("Downloaded {} from GitHub.", download.file));
+            if let Some(before) = before.filter(|b| b.file.as_ref() != Some(&download.file)) {
+                github::clear(&dir, before);
+            }
+            Last {
+                id: download.id,
+                file: Some(download.file.clone()),
+                sha256: github::sha256(&download.bytes),
+            }
+        } else {
+            Last {
+                id: download.id,
+                ..before.cloned().unwrap_or_default()
+            }
+        };
+        self.memory(|memory| memory.fetched.insert(app.source_id.clone(), last));
+        Ok(())
+    }
+
     fn look(&mut self) {
+        self.fetch();
         self.list();
+        let hurry = self.hurry.take();
+        let due_now = |memory: &renew::Memory| match hurry {
+            Some(_) => memory.due(now()),
+            None => memory.due_at(now(), local_hour()),
+        };
         let seen = self.runtime.block_on(phone::presence());
         // Sent every time: the days left change by themselves, and a command in a terminal may have
         // added an app.
@@ -204,7 +410,8 @@ impl Worker {
         });
 
         // An update also starts a new seven days, so it goes before renewal.
-        let memory = if self.update(&memory) {
+        let hurried = hurry.as_ref();
+        let memory = if self.update(&memory, &due_now(&memory), hurried) {
             self.refresh();
             self.list();
             self.memory(|memory| memory.clone())
@@ -212,11 +419,11 @@ impl Worker {
             memory
         };
 
-        let due = memory.due(now());
+        if memory.due(now()).is_empty() && self.failed.take().is_some() {
+            self.host.change(|state| state.problem = None);
+        }
+        let due = due_now(&memory);
         if due.is_empty() {
-            if self.failed.take().is_some() {
-                self.host.change(|state| state.problem = None);
-            }
             return;
         }
         let wait = self.failed.is_some_and(|(trouble, at)| {
@@ -242,7 +449,7 @@ impl Worker {
                             app.expires = *expires;
                         }
                     }
-                    memory.due(now())
+                    due_now(memory)
                 });
                 self.renew(due);
             }
@@ -253,7 +460,12 @@ impl Worker {
 
     /// Installs newer versions found in Downloads\IPAs. A failure never holds up renewal, which
     /// keeps using the version that is installed. True when it did something.
-    fn update(&mut self, memory: &renew::Memory) -> bool {
+    fn update(
+        &mut self,
+        memory: &renew::Memory,
+        due: &[App],
+        hurried: Option<&HashSet<UpdateKey>>,
+    ) -> bool {
         let Some(dir) = inbox::folder() else {
             return false;
         };
@@ -273,10 +485,14 @@ impl Worker {
                 }
                 continue;
             }
+            // An app that is due gets the new version instead of the old one again.
+            let open = memory.settings.hours.open(local_hour())
+                || due.contains(&app)
+                || hurried.is_some_and(|keys| keys.contains(&key));
             let wait = tried.as_ref().is_some_and(|(trouble, at, _)| {
                 (*at..renew::next_try(*trouble, *at)).contains(&now())
             });
-            if wait || !self.present || self.store.account().ok().flatten().is_none() {
+            if !open || wait || !self.present || self.store.account().ok().flatten().is_none() {
                 continue;
             }
             worked = true;
@@ -439,8 +655,8 @@ impl Worker {
         self.host.begin("Checking the app".into(), None);
         let host: SharedHost = self.host.clone();
         let result = self
-            .store
-            .lock()
+            .backed_up(&ipa)
+            .and_then(|()| self.store.lock())
             .and_then(|_lock| self.job(install::install(&self.store, &host, &ipa, Mode::Ask)));
         match result {
             Ok(Some(app)) => {
@@ -452,6 +668,27 @@ impl Worker {
             Ok(None) => {}
             Err(error) => self.report(&error),
         }
+    }
+
+    /// Asks about a backup before an app is updated that is only announced.
+    fn backed_up(&self, ipa: &Path) -> Result<()> {
+        let memory = self.memory(|memory| memory.clone());
+        let Some(id) = inbox::read(ipa).map(|ipa| ipa.source_id) else {
+            return Ok(());
+        };
+        let app = memory.apps.into_iter().find(|app| app.source_id == id);
+        let Some(app) = app.filter(|_| memory.settings.ask_first.contains(&id)) else {
+            return Ok(());
+        };
+        let ask = Ask::Backup {
+            name: app.name,
+            last: memory.backups.get(&id).copied(),
+        };
+        if self.host.ask(ask)? != Answer::Yes {
+            bail!("No backup yet");
+        }
+        self.memory(|memory| memory.backups.insert(id, now()));
+        Ok(())
     }
 
     fn sign_in(&mut self, email: String, password: String) {

@@ -1,11 +1,12 @@
 //! What the window and the background worker say to each other.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
 use crate::host::{Review, Step};
-use crate::renew::{Alerts, App, Settings, Trouble, When};
+use crate::renew::{Alerts, App, Hours, Settings, Trouble, When};
 
 /// Everything the window draws. Sent whole after each change.
 #[derive(Serialize, Debug, Clone, Default)]
@@ -24,6 +25,14 @@ pub struct State {
     pub message: Option<Message>,
     /// The IPA files in Downloads\IPAs, the ones that need something first.
     pub files: Vec<File>,
+    /// How the last look at GitHub went, by source ID.
+    pub github: BTreeMap<String, Checked>,
+}
+
+#[derive(Serialize, Debug, Clone, PartialEq)]
+pub struct Checked {
+    pub at: i64,
+    pub problem: Option<String>,
 }
 
 /// One IPA file and what happens to it.
@@ -46,6 +55,8 @@ pub enum FileStatus {
     Ask,
     /// A newer version that installs by itself.
     Waiting,
+    /// The same, once it is night.
+    Night,
     /// Of an app that is not kept renewed.
     New,
     Installed,
@@ -88,6 +99,12 @@ pub enum Ask {
     Confirm {
         question: String,
     },
+    /// Before updating an app that is only announced.
+    Backup {
+        name: String,
+        /// When the person last said yes.
+        last: Option<i64>,
+    },
     Choose {
         question: String,
         items: Vec<String>,
@@ -126,12 +143,18 @@ pub enum Command {
 #[serde(tag = "key", content = "value", rename_all = "lowercase")]
 pub enum Change {
     When(When),
+    Hours(Hours),
     Alerts(Alerts),
     Tray(bool),
     /// Whether newer versions of an app install by themselves.
     Updates {
         id: String,
         on: bool,
+    },
+    /// The GitHub repository that builds an app. Empty for none.
+    Builds {
+        id: String,
+        repo: String,
     },
 }
 
@@ -180,6 +203,17 @@ mod tests {
             Change::Updates {
                 id: "a".into(),
                 on: false
+            }
+        );
+        assert_eq!(
+            change(r#"{"key":"hours","value":"night"}"#),
+            Change::Hours(Hours::Night)
+        );
+        assert_eq!(
+            change(r#"{"key":"builds","value":{"id":"a","repo":"me/app"}}"#),
+            Change::Builds {
+                id: "a".into(),
+                repo: "me/app".into()
             }
         );
         let answer = |text| serde_json::from_str::<Answer>(text).unwrap();

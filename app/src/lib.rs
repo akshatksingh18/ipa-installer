@@ -3,6 +3,7 @@
 
 pub mod apple;
 pub mod direct;
+pub mod github;
 pub mod host;
 pub mod inbox;
 pub mod install;
@@ -20,6 +21,22 @@ pub fn choose_tls() {
     rustls::crypto::aws_lc_rs::default_provider()
         .install_default()
         .ok();
+}
+
+/// The hour of the day on this PC's clock.
+#[cfg(windows)]
+pub fn local_hour() -> u32 {
+    use windows_sys::Win32::Foundation::SYSTEMTIME;
+    use windows_sys::Win32::System::SystemInformation::GetLocalTime;
+    let mut time = SYSTEMTIME::default();
+    // SAFETY: the call only fills in `time`.
+    unsafe { GetLocalTime(&mut time) };
+    time.wHour.into()
+}
+
+#[cfg(not(windows))]
+pub fn local_hour() -> u32 {
+    (now() / renew::HOUR % 24) as u32
 }
 
 /// Seconds since 1970, by this PC's clock.
