@@ -204,15 +204,19 @@ impl IdeviceService for Running {
 }
 
 impl Running {
-    async fn names(&mut self) -> Result<Vec<String>> {
+    /// Asks in text or in binary form, because not every iOS takes both.
+    async fn names(&mut self, binary: bool) -> Result<Vec<String>> {
         let mut ask = plist::Dictionary::new();
         ask.insert("Request".into(), "PidList".into());
+        let ask = plist::Value::Dictionary(ask);
         let mut message = Vec::new();
-        plist::Value::Dictionary(ask).to_writer_binary(&mut message)?;
-        self.0
-            .send_raw(&(message.len() as u32).to_be_bytes())
-            .await?;
-        self.0.send_raw(&message).await?;
+        if binary {
+            ask.to_writer_binary(&mut message)?;
+        } else {
+            ask.to_writer_xml(&mut message)?;
+        }
+        let length = (message.len() as u32).to_be_bytes();
+        self.0.send_raw(&[&length[..], &message].concat()).await?;
         self.0.read_raw(1).await?;
         let length = self.0.read_raw(4).await?;
         let length = length.iter().fold(0, |sum, b| sum << 8 | usize::from(*b));
@@ -243,17 +247,33 @@ fn is_program(name: &str, program: &str) -> bool {
     name == program || (name.len() >= 15 && program.starts_with(name))
 }
 
+/// The names of all programs that run on the iPhone.
+pub async fn running(phone: &Device) -> Result<Vec<String>> {
+    let provider = phone.provider(LABEL)?;
+    let ask = async |binary| {
+        let ask = async { Running::connect(&*provider).await?.names(binary).await };
+        tokio::time::timeout(ANSWER, ask)
+            .await
+            .context("The iPhone went quiet")?
+    };
+    let names = match ask(false).await {
+        Ok(names) => names,
+        Err(first) => ask(true)
+            .await
+            .with_context(|| format!("Not in text form ({first:#}) and not in binary form"))?,
+    };
+    if names.is_empty() {
+        bail!("The answer names nothing");
+    }
+    Ok(names)
+}
+
 /// Whether an app is open, also in the background.
 pub async fn is_open(phone: &Device, app: &InstalledApp) -> Result<bool> {
-    let provider = phone.provider(LABEL)?;
-    let ask = async { Running::connect(&*provider).await?.names().await };
-    let names = tokio::time::timeout(LIST, ask)
-        .await
-        .context("The iPhone went quiet")?
-        .context("The iPhone did not say which apps are open")?;
-    if names.is_empty() || app.program.is_empty() {
-        bail!("The iPhone did not say which apps are open");
+    if app.program.is_empty() {
+        bail!("The iPhone did not name the app's program");
     }
+    let names = running(phone).await?;
     Ok(names.iter().any(|name| is_program(name, &app.program)))
 }
 

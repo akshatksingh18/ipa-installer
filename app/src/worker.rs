@@ -787,7 +787,7 @@ impl Worker {
                     app.name
                 );
             }
-            closed(&phone, there).await?;
+            closed(host, &phone, there).await?;
             let present = copy::read(&phone, there).await?;
             let plan = restore::plan(&copy, &present)?;
             if plan.is_empty() {
@@ -800,7 +800,7 @@ impl Worker {
 
             host.begin(format!("Sending the copy of {}", app.name), None);
             restore::stage(&phone, there, &copy, &plan).await?;
-            closed(&phone, there).await?;
+            closed(host, &phone, there).await?;
             host.begin(format!("Putting the data of {} back", app.name), None);
             let result = async {
                 restore::apply(&phone, there, &present, &plan).await?;
@@ -1152,8 +1152,15 @@ fn on_phone<'a>(apps: &'a [InstalledApp], app: &App) -> Result<&'a InstalledApp>
 }
 
 /// An open app would write over the files, or read half of them.
-async fn closed(phone: &Device, app: &InstalledApp) -> Result<()> {
-    if phone::is_open(phone, app).await? {
+async fn closed(host: &dyn Host, phone: &Device, app: &InstalledApp) -> Result<()> {
+    let open = phone::is_open(phone, app).await.map_err(|error| {
+        host.say(&format!("No list of open apps: {error:#}"));
+        anyhow!(
+            "The iPhone did not say whether {} is closed. Nothing was changed",
+            app.name
+        )
+    })?;
+    if open {
         bail!(
             "{} is open on the iPhone. Close it in the app switcher by swiping it up, then try again. Nothing was changed",
             app.name

@@ -208,6 +208,17 @@ async fn describe(phone: &plume_utils::Device) -> Result<()> {
             app.name, app.version, app.build
         );
     }
+    match phone::running(phone).await {
+        Ok(names) => {
+            let open = apps
+                .iter()
+                .filter(|a| a.sideloaded && names.contains(&a.program));
+            let open: Vec<_> = open.map(|a| a.name.as_str()).collect();
+            println!("  Programs running: {}", names.len());
+            println!("  Sideloaded apps open: {}", open.join(", "));
+        }
+        Err(error) => println!("  The iPhone did not say which apps are open ({error:#})."),
+    }
     match phone::developer_mode(phone).await {
         Some(true) => println!("  Developer Mode is on."),
         Some(false) => println!("  Developer Mode is off."),
