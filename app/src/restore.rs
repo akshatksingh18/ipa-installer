@@ -3,6 +3,7 @@
 //!
 //! The new files first go to a folder of their own and are read back. Only then are the app's
 //! files replaced, one rename each, so a lost connection rarely comes at a bad moment.
+//! Errors name no files, because they end up in the log.
 
 use std::collections::BTreeSet;
 
@@ -64,7 +65,7 @@ pub fn plan(copy: &Copy, present: &Copy) -> Result<Plan> {
         }
         if lacks_part(present, path) {
             bail!(
-                "{path} could not be saved first, because it is too large or locked. Unlock the iPhone and try again"
+                "A file that would be replaced could not be saved first, because it is too large or locked. Unlock the iPhone and try again"
             );
         }
         match new {
@@ -102,7 +103,7 @@ pub async fn apply(phone: &Device, app: &InstalledApp, present: &Copy, plan: &Pl
     for path in &plan.remove {
         phone::step(afc.remove(path.as_str()))
             .await?
-            .with_context(|| format!("The iPhone did not remove {path}"))?;
+            .context("The iPhone did not remove a file")?;
     }
     for (index, path) in plan.write.iter().enumerate() {
         let is_new = !present.files.contains_key(path);
@@ -124,7 +125,7 @@ async fn replace(afc: &mut AfcClient, staged: &str, path: &str) -> Result<()> {
     phone::step(afc.remove(path)).await?;
     phone::step(afc.rename(staged, path))
         .await?
-        .with_context(|| format!("The iPhone did not replace {path}"))
+        .context("The iPhone did not replace a file")
 }
 
 /// Reads the app's data once more and compares it with what was meant to be there.
