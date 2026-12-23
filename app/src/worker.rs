@@ -12,7 +12,6 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
 use plume_core::auth::{TwoFactorAction, TwoFactorMethod, TwoFactorRequest};
-use plume_utils::Device;
 use tokio::runtime::Runtime;
 
 use crate::copy::Copy;
