@@ -69,6 +69,7 @@ pub fn start(commands: Receiver<Command>, answers: Receiver<Answer>, publish: Pu
                 checking: None,
                 checked: 0,
                 visit_at: 0,
+                visit_failed: String::new(),
                 refused: HashMap::new(),
             }
             .run(&commands),
@@ -96,6 +97,8 @@ struct Worker {
     checked: i64,
     /// When to ask the iPhone again what is on it.
     visit_at: i64,
+    /// Why the last visit failed, to log it once.
+    visit_failed: String,
     /// Builds from GitHub that cannot be used, by source ID, with the reason.
     refused: HashMap<String, (u64, String)>,
 }
@@ -713,22 +716,7 @@ impl Worker {
     fn copy_data(&self, app: &App) -> Result<String> {
         self.host
             .begin(format!("Saving the data of {}", app.name), None);
-        let _lock = self.store.lock()?;
-        let (zip, copied) = reading(COPY_WITHIN, async {
-            let (phone, _) = install::find_phone(self.host.as_ref()).await?;
-            copy::copy(&phone, &app.id).await
-        })?;
-        let at = now();
-        self.store.save_copy(&app.source_id, at, &zip)?;
-        let text = copied.text();
-        self.host
-            .say(&format!("Saved the data of {}: {text}.", app.name));
-        self.memory(|memory| {
-            memory.copies.insert(app.source_id.clone(), at);
-            let text = format!("Saved the data of {} on this PC ({text}).", app.name);
-            memory.note(at, true, text);
-        });
-        Ok(text)
+        save_data(&self.store, self.host.as_ref(), app)
     }
 
     fn copy(&self, id: &str) {
@@ -804,10 +792,20 @@ impl Worker {
             let crashes = crashes::collect(phone, &apps, &self.store.crash_dir()).await;
             Ok((apps, expiries, crashes))
         });
-        // Not worth a word: the iPhone often falls asleep, and the next visit comes soon.
-        let Ok((installed, expiries, crashes)) = result else {
-            return;
+        // The iPhone often falls asleep, and the next visit comes soon, so only the log says so.
+        let (installed, expiries, crashes) = match result {
+            Ok(found) => found,
+            Err(error) => {
+                let text = format!("Could not look at the iPhone: {error:#}");
+                if self.visit_failed != text {
+                    self.host.say(&text);
+                    self.visit_failed = text;
+                }
+                return;
+            }
         };
+        self.visit_failed.clear();
+        self.host.say("Looked at the apps on the iPhone.");
         self.visit_at = now() + VISIT_EVERY - 1;
         let apps = self.memory(|memory| {
             for app in &mut memory.apps {
@@ -1017,6 +1015,36 @@ fn reading<T>(within: Duration, work: impl Future<Output = Result<T>>) -> Result
                 .await
                 .map_err(|_| Stop::Phone("The iPhone went quiet".into()))?
         })
+    })
+}
+
+/// Copies an app's data to this PC and says what the copy holds. Not for async code.
+pub fn save_data(store: &Store, host: &dyn Host, app: &App) -> Result<String> {
+    let _lock = store.lock()?;
+    let (zip, copied) = reading(COPY_WITHIN, async {
+        let (phone, _) = install::find_phone(host).await?;
+        copy::copy(&phone, &app.id).await
+    })?;
+    let at = now();
+    store.save_copy(&app.source_id, at, &zip)?;
+    let text = copied.text();
+    host.say(&format!("Saved the data of {}: {text}.", app.name));
+    let mut memory = store.memory()?;
+    memory.copies.insert(app.source_id.clone(), at);
+    let past = format!("Saved the data of {} on this PC ({text}).", app.name);
+    memory.note(at, true, past);
+    store.save_memory(&memory)?;
+    Ok(text)
+}
+
+/// Copies new crash reports of the kept apps to this PC. Not for async code.
+pub fn save_crashes(store: &Store, host: &dyn Host) -> Result<Vec<crashes::Crash>> {
+    let _lock = store.lock()?;
+    let kept = store.memory()?.apps;
+    reading(COPY_WITHIN, async {
+        let (phone, mut apps) = install::find_phone(host).await?;
+        apps.retain(|app| kept.iter().any(|k| k.id == app.id));
+        crashes::collect(&phone, &apps, &store.crash_dir()).await
     })
 }
 

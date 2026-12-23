@@ -20,6 +20,8 @@ stops it. The PC must be awake to renew.
 | `ipa-installer update <ipa>` | Updates an installed app with the saved sign-in, asking nothing. Stops on a new app, second copy, older build or lost permission |
 | `ipa-installer track <ipa>` | Starts renewing an app another tool installed, without reinstalling. Needs the same build and Apple ID |
 | `ipa-installer check` | Tests the iPhone connection, Apple's sign-in server and the Mac identity, no sign-in |
+| `ipa-installer save-data <app>` | Saves an encrypted copy of a renewed app's data on this PC |
+| `ipa-installer crash-reports` | Saves new crash reports of the renewed apps on this PC |
 | `ipa-installer export <folder>` | Writes the last saved data of each app there as a zip that is not encrypted |
 | `ipa-installer test-sign <ipa>` | Signs a throwaway copy, no Apple ID or iPhone |
 | `ipa-installer sign-out` | Forgets the saved sign-in; keeps the signing key |
