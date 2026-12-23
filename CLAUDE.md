@@ -9,7 +9,8 @@ both apps renewed; Music App passed renewals started by hand, by cable and over 
 with the iPhone asleep at the start. The first automatic one is due
 2026-12-26. The installed build has the slimmed-down engine and has updated Music App
 over Wi-Fi by itself from a newer IPA in `Downloads\IPAs`;
-its Files page lists every file there. Keep Impactor and Sideloadly in use until the gate in `todo.md` passes.
+its Files page lists every file there. It downloads new builds of both apps from GitHub (proven with
+FlowState) and asks about a backup before a FlowState update. Keep Impactor and Sideloadly in use until the gate in `todo.md` passes.
 
 ## Files
 
