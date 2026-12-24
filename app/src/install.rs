@@ -10,6 +10,7 @@ use plume_core::MachO;
 use plume_utils::{Bundle, Device, Package, PlistInfoTrait, Signer, SignerMode, SignerOptions};
 
 use crate::host::{Host, Review, SharedHost, Step, Unattended};
+use crate::inbox::Ipa;
 use crate::iphones::{MAIN, same};
 use crate::plan::{InstalledApp, Outcome};
 use crate::renew::{App, HOUR, Trouble};

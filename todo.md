@@ -17,8 +17,8 @@
 
 5. **Second iPhone** — a spare one for testing. The code is on branch `two-phones`.
    - Do not install it before the first automatic renewals on 2026-12-27 have passed.
-   - The window still shows both iPhones' apps in one list. Akshat picks a layout from
-     `mockups/iphones.html` first; build that, then merge.
+   - The window shows a section for each iPhone and asks where an app goes. Merge and install after
+     the renewals.
    - Then, with both iPhones: the main one's apps and saved data are still there; Music App and
      FlowState install on the spare without disturbing the main one; each renews with the other away.
 

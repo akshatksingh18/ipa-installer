@@ -5,7 +5,8 @@ Open each file in a browser.
 
 **Status:** `window.html` is decided: A for all four (calendar, renew at 3 days left, alerts only for
 problems, tray icon shown). `files.html` is decided: A, the Files page (Akshat left the pick to
-the agent). `iphones.html` waits for Akshat's pick; A is recommended.
+the agent). `iphones.html` is decided: A, a section for each iPhone (also left to the agent). Unlike
+the mockup, an iPhone that is away can still be chosen for an install, which then waits for it.
 
 ## Files
 
