@@ -12,8 +12,8 @@
    - Still untried by hand: dropping an IPA on the window, the tray icon's right-click menu, a full
      install and Try now from the Files page, Go back, and waiting for the night ("Update and renew" is on "At any time").
 
-4. **Put saved data back** — built. Gate: Music App gets a copy back, opens and shows its data. Only
-   then use it on FlowState, after Akshat agrees.
+4. **Put saved data back** — done: Music App got an older copy back over Wi-Fi, opened with its library and
+   played a downloaded song. Use it on FlowState only after Akshat agrees.
 
 ## Later
 

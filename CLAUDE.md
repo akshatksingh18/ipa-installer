@@ -9,8 +9,8 @@ both apps renewed; Music App passed renewals started by hand, by cable and over 
 with the iPhone asleep at the start. The first automatic one is due
 2026-12-26. It downloads new builds of both apps from GitHub and has updated Music App over Wi-Fi with
 them by itself, also when the iPhone fell asleep halfway. It saves app data (proven with Music App) and
-looks at the iPhone every few hours; going back a version, collecting a real crash report and putting saved data back are built
-but untried. It asks about a backup before a FlowState update. Keep Impactor and Sideloadly in use until the gate in `todo.md` passes.
+looks at the iPhone every few hours; putting saved data back is proven on Music App (Wi-Fi, an older copy in a newer version); going back a
+version and collecting a real crash report are built but untried. It asks about a backup before a FlowState update. Keep Impactor and Sideloadly in use until the gate in `todo.md` passes.
 
 ## Files
 
