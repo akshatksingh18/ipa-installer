@@ -23,6 +23,10 @@
    - Small fix: a message reads "Music App on iPhone 0.129.1"; put the version before the iPhone.
    - If the automatic renewals on 2026-12-27 fail, renew by hand before 2026-12-30. The version
      before this one is in `dist/previous/` on this PC.
+6. **Stay open during app testing** — agreed; build it after the 2026-12-27 renewals. While
+   iphone-control tests one iPhone, leave that iPhone alone (no looking, updates, renewals or data
+   copies) and keep looking after the other one. First check on the spare that both tools can run at
+   once. A renewal that is nearly too late must still alert.
 
 ## Later
 
