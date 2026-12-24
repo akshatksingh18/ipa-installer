@@ -17,6 +17,7 @@ use plume_core::MobileProvision;
 use plume_utils::Device;
 use tokio::io::AsyncReadExt;
 
+use crate::iphones::same;
 use crate::plan::InstalledApp;
 use crate::{apple, direct};
 
@@ -24,14 +25,15 @@ const LABEL: &str = "ipa-installer";
 const ANSWER: Duration = Duration::from_secs(15);
 const LIST: Duration = Duration::from_secs(30);
 
-/// Connected iPhones, one entry each, preferring the cable over Wi-Fi. When Apple's device service
-/// has none that answers, looks for a trusted one on the Wi-Fi itself.
-pub async fn connected() -> Result<Vec<Device>> {
+/// Connected iPhones, one entry each, preferring the cable over Wi-Fi. Those that Apple's device
+/// service misses are looked for on the Wi-Fi itself. With `wanted`, only that one is.
+pub async fn connected(wanted: Option<&str>) -> Result<Vec<Device>> {
     let listed = listed().await;
     let mut answering: Vec<Device> = Vec::new();
     let mut silent: Vec<Device> = Vec::new();
     for device in listed.as_deref().unwrap_or_default() {
-        if answering.iter().any(|p| p.udid == device.udid) {
+        let other = wanted.is_some_and(|udid| !same(udid, &device.udid));
+        if other || answering.iter().any(|p| same(&p.udid, &device.udid)) {
             continue;
         }
         let phone = tokio::time::timeout(ANSWER, Device::new(device.clone())).await;
@@ -41,22 +43,26 @@ pub async fn connected() -> Result<Vec<Device>> {
             Err(_) => {}
         }
     }
-    if answering.is_empty() {
-        answering = on_wifi().await;
+    if wanted.is_none() || answering.is_empty() {
+        let mut known: Vec<String> = answering.iter().map(|p| p.udid.clone()).collect();
+        if let Some(wanted) = wanted {
+            known.extend(direct::others(wanted));
+        }
+        answering.extend(on_wifi(&known).await);
     }
     if !answering.is_empty() {
         return Ok(answering);
     }
     listed?;
     // Kept so the next step can say why, such as a missing tap on Trust.
-    silent.dedup_by(|a, b| a.udid == b.udid);
+    silent.dedup_by(|a, b| same(&a.udid, &b.udid));
     Ok(silent)
 }
 
-/// Trusted iPhones reached without Apple's device service.
-pub async fn on_wifi() -> Vec<Device> {
+/// Trusted iPhones reached without Apple's device service, besides those in `known`.
+pub async fn on_wifi(known: &[String]) -> Vec<Device> {
     let mut phones = Vec::new();
-    for (trusted, address) in direct::search().await {
+    for (trusted, address) in direct::search(known).await {
         if let Ok(phone) = direct::connect(trusted, address).await {
             phones.push(phone);
         }
@@ -138,19 +144,24 @@ pub async fn developer_mode(phone: &Device) -> Option<bool> {
     tokio::time::timeout(ANSWER, ask).await.ok().flatten()
 }
 
-/// How an iPhone is connected, without opening it: "cable", "wifi" or "none".
-pub async fn presence() -> &'static str {
-    let listed = listed().await.unwrap_or_default();
-    if listed
-        .iter()
-        .any(|d| matches!(d.connection_type, Connection::Usb))
-    {
-        "cable"
-    } else if !listed.is_empty() || !direct::search().await.is_empty() {
-        "wifi"
-    } else {
-        "none"
+/// The iPhones that are there by ID, and whether by "cable" or "wifi", without opening them.
+/// Looks further when Apple's device service misses one in `wanted`, or with `all`.
+pub async fn presence(wanted: &[String], all: bool) -> Vec<(String, &'static str)> {
+    let mut there: Vec<(String, &'static str)> = Vec::new();
+    for device in listed().await.unwrap_or_default() {
+        if there.iter().all(|(udid, _)| !same(udid, &device.udid)) {
+            let cable = matches!(device.connection_type, Connection::Usb);
+            there.push((device.udid, if cable { "cable" } else { "wifi" }));
+        }
     }
+    let missed = |udid: &String| there.iter().all(|(found, _)| !same(found, udid));
+    if all || there.is_empty() || wanted.iter().any(missed) {
+        let known: Vec<String> = there.iter().map(|(udid, _)| udid.clone()).collect();
+        for (trusted, _) in direct::search(&known).await {
+            there.push((trusted.udid().to_string(), "wifi"));
+        }
+    }
+    there
 }
 
 /// When each sideloaded app stops opening, by app ID, read from the permission files on the iPhone.

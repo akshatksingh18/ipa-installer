@@ -14,13 +14,16 @@ pub struct State {
     pub apps: Vec<App>,
     pub settings: Settings,
     pub lead_days: i64,
-    /// "cable", "wifi" or "none".
+    /// The iPhones that have apps here, the main one first.
+    pub iphones: Vec<Handset>,
+    /// How the best connected of them is: "cable", "wifi" or "none".
     pub phone: &'static str,
-    /// When the iPhone last answered, in seconds since 1970.
+    /// When one of them last answered, in seconds since 1970.
     pub seen: Option<i64>,
     pub account: Option<String>,
     pub busy: Option<Busy>,
     pub ask: Option<Ask>,
+    /// The first of the iPhones' problems.
     pub problem: Option<Problem>,
     pub message: Option<Message>,
     /// The IPA files in Downloads\IPAs, the ones that need something first.
@@ -29,12 +32,23 @@ pub struct State {
     pub github: BTreeMap<String, Checked>,
     /// Newest last.
     pub history: Vec<Past>,
-    /// The version each app can go back to, by source ID.
+    /// The version each app can go back to, by the app's key.
     pub previous: BTreeMap<String, String>,
-    /// When each app's data was last copied to this PC, by source ID.
+    /// When each app's data was last copied to this PC, by the app's key.
     pub copies: BTreeMap<String, i64>,
     /// The result of the last check of everything.
     pub check: Option<Vec<Line>>,
+}
+
+/// One iPhone and how it is doing.
+#[derive(Serialize, Debug, Clone)]
+pub struct Handset {
+    pub mark: String,
+    pub name: String,
+    /// "cable", "wifi" or "none".
+    pub how: &'static str,
+    pub seen: Option<i64>,
+    pub problem: Option<Problem>,
 }
 
 #[derive(Serialize, Debug, Clone, PartialEq)]
@@ -54,6 +68,8 @@ pub struct Checked {
 #[derive(Serialize, Debug, Clone, PartialEq)]
 pub struct File {
     pub file: String,
+    /// The mark of the iPhone this is about, when its app is kept there.
+    pub iphone: Option<String>,
     pub app: Option<String>,
     pub version: String,
     pub status: FileStatus,
@@ -158,16 +174,17 @@ pub enum Command {
     Retry,
     /// Look at the iPhone and the folder now.
     Look,
-    Install(PathBuf),
+    /// Install a file, on the iPhone with this mark when one is given.
+    Install(PathBuf, Option<String>),
     SignIn {
         email: String,
         password: String,
     },
     SignOut,
     Set(Change),
-    /// Stop renewing an app. It stays on the iPhone.
+    /// Stop renewing an app, by its key. It stays on the iPhone.
     Forget(String),
-    /// Copy an app's data to this PC, by the app's ID.
+    /// Copy an app's data to this PC, by the app's key.
     Copy(String),
     /// Put a copy of an app's data back on the iPhone.
     Restore(String),
@@ -185,12 +202,12 @@ pub enum Change {
     Hours(Hours),
     Alerts(Alerts),
     Tray(bool),
-    /// Whether newer versions of an app install by themselves.
+    /// Whether newer versions of an app install by themselves, by the app's key.
     Updates {
         id: String,
         on: bool,
     },
-    /// The GitHub repository that builds an app. Empty for none.
+    /// The GitHub repository that builds an app, by source ID. Empty for none.
     Builds {
         id: String,
         repo: String,

@@ -19,12 +19,13 @@ use crate::github::{self, Download, Last};
 use crate::host::{Host, Review, SharedHost, Step};
 use crate::inbox::{self, Inbox, Ipa};
 use crate::install::{self, Mode, Stop};
+use crate::iphones::MAIN;
 use crate::plan::InstalledApp;
 use crate::renew::{self, Alerts, App, DAY, HOUR, Trouble};
 use crate::store::Store;
 use crate::view::{
-    Alert, Answer, Ask, Busy, Change, Checked, Command, Event, Line, Message, Phone, Problem,
-    Saved, State,
+    Alert, Answer, Ask, Busy, Change, Checked, Command, Event, Handset, Line, Message, Phone,
+    Problem, Saved, State,
 };
 use crate::{apple, copy, crashes, local_hour, now, phone, plan, restore};
 
@@ -64,16 +65,13 @@ pub fn start(commands: Receiver<Command>, answers: Receiver<Answer>, publish: Pu
                 store,
                 runtime,
                 host,
-                failed: None,
-                seen: now(),
-                present: false,
+                started: now(),
+                watched: HashMap::new(),
                 inbox: Inbox::default(),
                 tried: HashMap::new(),
                 hurry: None,
                 checking: None,
                 checked: 0,
-                visit_at: 0,
-                visit_failed: String::new(),
                 refused: HashMap::new(),
             }
             .run(&commands),
@@ -86,29 +84,83 @@ struct Worker {
     store: Store,
     runtime: Runtime,
     host: Arc<WindowHost>,
-    /// The last renewal failure and when it happened.
-    failed: Option<(Trouble, i64)>,
-    /// When the iPhone last answered, or when this started.
-    seen: i64,
-    present: bool,
+    started: i64,
+    /// What is known about each iPhone, by its mark. One never holds up another.
+    watched: HashMap<String, Watch>,
     inbox: Inbox,
-    /// Newer versions that failed to install, by file and build.
+    /// Newer versions that failed to install.
     tried: HashMap<UpdateKey, (Trouble, i64, String)>,
     /// Set by "Try now": the next look does not wait for the night. Holds the failed updates.
     hurry: Option<HashSet<UpdateKey>>,
     checking: Option<Checking>,
     /// When the last look at GitHub started.
     checked: i64,
-    /// When to ask the iPhone again what is on it.
-    visit_at: i64,
-    /// Why the last visit failed, to log it once.
-    visit_failed: String,
     /// Builds from GitHub that cannot be used, by source ID, with the reason.
     refused: HashMap<String, (u64, String)>,
 }
 
-/// The file and the build in it.
-type UpdateKey = (PathBuf, String);
+/// The iPhone's mark, the file and the build in it.
+type UpdateKey = (String, PathBuf, String);
+
+/// How one iPhone is doing.
+struct Watch {
+    /// "cable", "wifi" or "none".
+    how: &'static str,
+    /// It was away at the look before.
+    back: bool,
+    /// When it last answered, or when this started.
+    seen: i64,
+    answered: bool,
+    /// The last renewal failure and when it happened.
+    failed: Option<(Trouble, i64)>,
+    problem: Option<Problem>,
+    /// When to ask it again what is on it.
+    visit_at: i64,
+    /// Why the last visit failed, to log it once.
+    visit_failed: String,
+}
+
+impl Watch {
+    fn new(started: i64) -> Self {
+        Self {
+            how: "none",
+            back: false,
+            seen: started,
+            answered: false,
+            failed: None,
+            problem: None,
+            visit_at: 0,
+            visit_failed: String::new(),
+        }
+    }
+
+    fn saw(&mut self, how: &'static str, at: i64) {
+        self.back = how != "none" && self.how == "none";
+        self.how = how;
+        if self.present() {
+            self.seen = at;
+            self.answered = true;
+        }
+    }
+
+    fn present(&self) -> bool {
+        self.how != "none"
+    }
+
+    fn well(&mut self) {
+        self.failed = None;
+        self.problem = None;
+    }
+
+    /// Whether a renewal has to wait after a failure, or for an iPhone that is only asleep.
+    fn waits(&self, at: i64) -> bool {
+        let failed = self.failed.is_some_and(|(trouble, since)| {
+            let back = trouble == Trouble::Phone && self.back;
+            (since..renew::next_try(trouble, since)).contains(&at) && !back
+        });
+        failed || (!self.present() && renew::asleep(self.seen, at))
+    }
+}
 
 /// A look at GitHub on its own thread, so a slow download never holds up renewal.
 struct Checking {
@@ -128,7 +180,7 @@ impl Worker {
         self.refresh();
         loop {
             self.look();
-            let settled = self.present && self.checking.is_none();
+            let settled = self.checking.is_none() && self.watched.values().all(Watch::present);
             let pause = if settled { LOOK_EVERY } else { LOOK_AGAIN };
             let command = match commands.recv_timeout(pause) {
                 Ok(Command::Look) => {
@@ -150,14 +202,24 @@ impl Worker {
                 }
                 Command::Dismiss | Command::Look => {}
                 Command::Retry => {
-                    self.failed = None;
+                    self.introduce();
+                    self.all_well();
                     self.hurry = Some(self.tried.drain().map(|(key, _)| key).collect());
                 }
                 Command::RenewAll => {
-                    let apps = self.memory(|memory| memory.apps.clone());
-                    self.renew(apps);
+                    self.introduce();
+                    let memory = self.memory(|memory| memory.clone());
+                    let mut marks = memory.marks();
+                    // One that is away takes minutes to give up on.
+                    marks.sort_by_key(|mark| !self.watch(mark).present());
+                    for mark in marks {
+                        let apps: Vec<App> = memory.on(&mark).cloned().collect();
+                        if !apps.is_empty() {
+                            self.renew(&mark, apps);
+                        }
+                    }
                 }
-                Command::Install(ipa) => self.install(ipa),
+                Command::Install(ipa, mark) => self.install(ipa, mark),
                 Command::SignIn { email, password } => self.sign_in(email, password),
                 Command::SignOut => {
                     if let Err(error) = self.store.forget_account() {
@@ -172,6 +234,67 @@ impl Worker {
                 Command::Check => self.check(),
             }
             self.refresh();
+        }
+    }
+
+    fn watch(&mut self, mark: &str) -> &mut Watch {
+        let started = self.started;
+        let watch = self.watched.entry(mark.into());
+        watch.or_insert_with(|| Watch::new(started))
+    }
+
+    fn all_well(&mut self) {
+        self.watched.values_mut().for_each(Watch::well);
+        self.show();
+    }
+
+    /// Tells the window how each iPhone is doing.
+    fn show(&mut self) {
+        let memory = self.memory(|memory| memory.clone());
+        let marks = memory.marks();
+        // One without apps left has nothing to wait for.
+        self.watched.retain(|mark, _| marks.contains(mark));
+        let iphones: Vec<Handset> = marks
+            .iter()
+            .map(|mark| {
+                let name = memory.iphone_name(mark);
+                let watch = self.watch(mark);
+                Handset {
+                    mark: mark.clone(),
+                    name,
+                    how: watch.how,
+                    seen: watch.answered.then_some(watch.seen),
+                    problem: watch.problem.clone(),
+                }
+            })
+            .collect();
+        self.host.change(|state| {
+            let best = |how| iphones.iter().any(|phone| phone.how == how);
+            state.phone = ["cable", "wifi"]
+                .into_iter()
+                .find(|how| best(*how))
+                .unwrap_or("none");
+            state.seen = iphones.iter().filter_map(|phone| phone.seen).max();
+            state.problem = iphones.iter().find_map(|phone| phone.problem.clone());
+            state.iphones = iphones;
+            state.apps = memory.apps;
+        });
+    }
+
+    /// Asks which iPhone the apps are on, when no one could tell so far.
+    fn introduce(&mut self) {
+        let known =
+            |memory: &mut renew::Memory| memory.apps.is_empty() || memory.iphone(MAIN).is_some();
+        if self.memory(known) {
+            return;
+        }
+        self.host.begin("Finding the iPhone".into(), None);
+        let result = self
+            .store
+            .lock()
+            .and_then(|_lock| self.job(install::pick_phone(&self.store, self.host.as_ref())));
+        if let Err(error) = result {
+            self.report(&error);
         }
     }
 
@@ -272,9 +395,9 @@ impl Worker {
             .map(|dir| self.inbox.look(&dir))
             .unwrap_or_default();
         let memory = self.memory(|memory| memory.clone());
-        let failure = |ipa: &Ipa| {
+        let failure = |app: &App, ipa: &Ipa| {
             // Without the iPhone or a network it simply waits.
-            match self.tried.get(&(ipa.path.clone(), ipa.build.clone())) {
+            match self.tried.get(&update_key(app, ipa)) {
                 Some((Trouble::SignIn | Trouble::Other, _, text)) => Some(text.clone()),
                 _ => None,
             }
@@ -322,7 +445,7 @@ impl Worker {
         self.checked = now();
         let memory = self.memory(|memory| memory.clone());
         let mut wanted = Vec::new();
-        for app in &memory.apps {
+        for app in behind(&memory.apps) {
             if let Some(repo) = memory.settings.builds.get(&app.source_id) {
                 let refused = self.refused.get(&app.source_id).map(|(id, _)| *id);
                 let last = memory.fetched.get(&app.source_id).map(|last| last.id);
@@ -355,7 +478,9 @@ impl Worker {
     fn take(&mut self, checkup: Checkup) {
         let id = checkup.source_id;
         let memory = self.memory(|memory| memory.clone());
-        let app = memory.apps.iter().find(|app| app.source_id == id);
+        let app = behind(&memory.apps)
+            .into_iter()
+            .find(|app| app.source_id == id);
         // The app or its repository may have changed in the meantime.
         let (Some(app), true) = (app, memory.settings.builds.get(&id) == Some(&checkup.repo))
         else {
@@ -422,30 +547,40 @@ impl Worker {
         self.fetch();
         self.list();
         let hurry = self.hurry.take();
-        let due_now = |memory: &renew::Memory| match hurry {
-            Some(_) => memory.due(now()),
-            None => memory.due_at(now(), local_hour()),
-        };
-        let seen = self.runtime.block_on(phone::presence());
+        let memory = self.memory(|memory| memory.clone());
+        let marks = memory.marks();
+        let wanted: Vec<String> = marks
+            .iter()
+            .filter_map(|mark| Some(memory.iphone(mark)?.udid.clone()))
+            .collect();
+        // The main iPhone may be hard to find while only another one is known.
+        let unknown = wanted.len() < marks.len();
+        let there = self.runtime.block_on(phone::presence(&wanted, unknown));
+        for mark in &marks {
+            let how = memory.how(&there, mark);
+            self.watch(mark).saw(how, now());
+        }
         // Sent every time: the days left change by themselves, and a command in a terminal may have
         // added an app.
-        let memory = self.memory(|memory| memory.clone());
-        let mut before = seen;
-        self.present = seen != "none";
-        if self.present {
-            self.seen = now();
+        self.show();
+        for mark in &marks {
+            self.look_after(mark, hurry.as_ref());
         }
-        self.host.change(|state| {
-            before = std::mem::replace(&mut state.phone, seen);
-            if seen != "none" {
-                state.seen = Some(now());
-            }
-            state.apps = memory.apps.clone();
-        });
+    }
 
+    /// Updates and renews the apps on one iPhone when it is time.
+    fn look_after(&mut self, mark: &str, hurry: Option<&HashSet<UpdateKey>>) {
+        let due_now = |memory: &renew::Memory| {
+            let mut due = match hurry {
+                Some(_) => memory.due(now()),
+                None => memory.due_at(now(), local_hour()),
+            };
+            due.retain(|app| app.iphone == mark);
+            due
+        };
         // An update also starts a new seven days, so it goes before renewal.
-        let hurried = hurry.as_ref();
-        let memory = if self.update(&memory, &due_now(&memory), hurried) {
+        let memory = self.memory(|memory| memory.clone());
+        let memory = if self.update(mark, &memory, &due_now(&memory), hurry) {
             self.refresh();
             self.list();
             self.memory(|memory| memory.clone())
@@ -453,41 +588,41 @@ impl Worker {
             memory
         };
 
-        if memory.due(now()).is_empty() && self.failed.take().is_some() {
-            self.host.change(|state| state.problem = None);
+        let none_due = memory.due(now()).iter().all(|app| app.iphone != mark);
+        if none_due && self.watch(mark).failed.is_some() {
+            self.watch(mark).well();
+            self.show();
         }
         let due = due_now(&memory);
         if due.is_empty() {
-            return self.visit();
+            return self.visit(mark);
         }
-        let wait = self.failed.is_some_and(|(trouble, at)| {
-            let phone_is_back = trouble == Trouble::Phone && before == "none" && seen != "none";
-            now() < renew::next_try(trouble, at) && now() >= at && !phone_is_back
-        });
-        if wait || (!self.present && renew::asleep(self.seen, now())) {
+        if self.watch(mark).waits(now()) {
             return;
         }
         // Another tool may have renewed an app already; the iPhone knows.
-        let known = match seen {
-            "none" => Err(Stop::Phone("Your iPhone can't be found".into()).into()),
-            _ => self.job(async {
-                let (phone, _) = install::find_phone(self.host.as_ref()).await?;
+        let known = if self.watch(mark).present() {
+            self.job(async {
+                let (phone, _) = install::find_phone(&self.store, self.host.as_ref(), mark).await?;
                 Ok(phone::expiries(&phone).await.unwrap_or_default())
-            }),
+            })
+        } else {
+            let text = format!("{} can't be found", capital(&memory.place(mark)));
+            Err(Stop::Phone(text).into())
         };
         match known {
             Ok(known) => {
                 let due = self.memory(|memory| {
-                    for app in &mut memory.apps {
+                    for app in memory.apps.iter_mut().filter(|app| app.iphone == mark) {
                         if let Some(expires) = known.get(&app.id) {
                             app.expires = *expires;
                         }
                     }
                     due_now(memory)
                 });
-                self.renew(due);
+                self.renew(mark, due);
             }
-            Err(error) => self.fail(&error, &due),
+            Err(error) => self.fail(mark, &error, &due),
         }
         self.refresh();
     }
@@ -496,6 +631,7 @@ impl Worker {
     /// keeps using the version that is installed. True when it did something.
     fn update(
         &mut self,
+        mark: &str,
         memory: &renew::Memory,
         due: &[App],
         hurried: Option<&HashSet<UpdateKey>>,
@@ -505,14 +641,17 @@ impl Worker {
         };
         let ipas = self.inbox.look(&dir).ipas;
         let mut worked = false;
-        for (app, ipa) in inbox::updates(&memory.apps, &ipas, &memory.held) {
-            let key = (ipa.path.clone(), ipa.build.clone());
+        let apps: Vec<App> = memory.on(mark).cloned().collect();
+        let present = self.watch(mark).present();
+        for (app, ipa) in inbox::updates(&apps, &ipas, &memory.held) {
+            let name = memory.title(&app);
+            let key = update_key(&app, &ipa);
             let tried = self.tried.get(&key).cloned();
-            if memory.settings.ask_first.contains(&app.source_id) {
-                if memory.announced.get(&app.source_id) != Some(&ipa.build) {
+            if memory.settings.ask_first.contains(&app.key()) {
+                if memory.announced.get(&app.key()) != Some(&ipa.build) {
                     let build = ipa.build.clone();
-                    self.memory(|memory| memory.announced.insert(app.source_id.clone(), build));
-                    let alert = ready_alert(&app, &ipa);
+                    self.memory(|memory| memory.announced.insert(app.key(), build));
+                    let alert = ready_alert(&name, &ipa);
                     self.host
                         .finish(true, format!("{}. {}", alert.title, alert.text));
                     (self.host.publish)(Event::Alert(alert));
@@ -526,20 +665,24 @@ impl Worker {
             let wait = tried.as_ref().is_some_and(|(trouble, at, _)| {
                 (*at..renew::next_try(*trouble, *at)).contains(&now())
             });
-            if !open || wait || !self.present || self.store.account().ok().flatten().is_none() {
+            if !open || wait || !present || self.store.account().ok().flatten().is_none() {
                 continue;
             }
             worked = true;
             self.host
-                .begin(format!("Updating {} to {}", app.name, ipa.version), None);
-            match self.unattended(&ipa.path, Mode::Newer) {
+                .begin(format!("Updating {name} to {}", ipa.version), None);
+            match self.unattended(&ipa.path, mark, Mode::Newer) {
                 Ok(now) => {
                     self.tried.remove(&key);
-                    let title = format!("{} updated to {}", now.name, now.version);
+                    let title = format!("{} updated to {}", memory.title(&now), now.version);
                     self.done(true, format!("{title} (build {}).", now.build));
                     (self.host.publish)(Event::Alert(Alert {
                         title,
-                        text: format!("Build {} is on your iPhone. Its data was kept.", now.build),
+                        text: format!(
+                            "Build {} is on {}. Its data was kept.",
+                            now.build,
+                            memory.place(mark)
+                        ),
                         button: None,
                     }));
                 }
@@ -549,15 +692,18 @@ impl Worker {
                 Err(error) => {
                     let kind = install::trouble(&error);
                     self.tried.insert(key, (kind, now(), format!("{error:#}")));
-                    let text = format!("{} was not updated: {error:#}", app.name);
+                    let text = format!("{name} was not updated: {error:#}");
                     self.host.say(&text);
                     // A missing iPhone or network passes by itself, so only the log says so.
                     let told = tried.is_some_and(|(before, ..)| before == kind);
                     if !told && matches!(kind, Trouble::SignIn | Trouble::Other) {
                         self.done(false, text);
                         (self.host.publish)(Event::Alert(Alert {
-                            title: format!("{} was not updated", app.name),
-                            text: format!("The version on your iPhone still works. {error:#}"),
+                            title: format!("{name} was not updated"),
+                            text: format!(
+                                "The version on {} still works. {error:#}",
+                                memory.place(mark)
+                            ),
                             button: Some("Open"),
                         }));
                     }
@@ -569,33 +715,37 @@ impl Worker {
 
     /// Stops renewing an app that was removed from the iPhone.
     fn gone(&self, app: &App) {
-        self.forget(&app.id);
+        let place = self.memory(|memory| memory.place(&app.iphone));
+        self.forget(&app.key());
         self.done(
             false,
             format!(
-                "{} is no longer on your iPhone, so it won't be renewed any more.",
+                "{} is no longer on {place}, so it won't be renewed any more.",
                 app.name
             ),
         );
     }
 
-    fn renew(&mut self, apps: Vec<App>) {
+    /// Renews apps that are all on the iPhone with this mark.
+    fn renew(&mut self, mark: &str, apps: Vec<App>) {
+        let title = |app: &App| self.memory(|memory| memory.title(app));
+        let titles: Vec<String> = apps.iter().map(title).collect();
         let mut done = Vec::new();
         let mut failure = None;
         for (index, app) in apps.iter().enumerate() {
             self.host.begin(
-                format!("Renewing {}", app.name),
-                apps.get(index + 1).map(|next| next.name.clone()),
+                format!("Renewing {}", titles[index]),
+                titles.get(index + 1).cloned(),
             );
             match self.renew_one(app) {
                 Ok(()) => {
-                    let text = format!("{} renewed for 7 more days.", app.name);
+                    let text = format!("{} renewed for 7 more days.", titles[index]);
                     self.memory(|memory| memory.note(now(), true, text));
-                    done.push(app.name.clone());
+                    done.push(app.key());
                 }
                 Err(error) => {
                     self.host
-                        .say(&format!("{} was not renewed: {error:#}", app.name));
+                        .say(&format!("{} was not renewed: {error:#}", titles[index]));
                     if matches!(install::stop(&error), Some(Stop::Gone)) {
                         self.gone(app);
                         continue;
@@ -612,17 +762,24 @@ impl Worker {
         if let Some(error) = failure {
             let left: Vec<App> = apps
                 .into_iter()
-                .filter(|a| !done.contains(&a.name))
+                .filter(|a| !done.contains(&a.key()))
                 .collect();
-            self.fail(&error, &left);
+            self.fail(mark, &error, &left);
             return;
         }
-        self.failed = None;
-        self.host.change(|state| state.problem = None);
+        self.watch(mark).well();
+        self.show();
         let every = self.memory(|memory| {
             memory.last_alert = None;
+            memory.alerts.remove(mark);
             memory.settings.alerts == Alerts::Every
         });
+        let done: Vec<String> = apps
+            .iter()
+            .zip(titles)
+            .filter(|(app, _)| done.contains(&app.key()))
+            .map(|(_, title)| title)
+            .collect();
         if every && !done.is_empty() {
             (self.host.publish)(Event::Alert(Alert {
                 title: format!("{} renewed", names(&done)),
@@ -633,19 +790,19 @@ impl Worker {
     }
 
     fn renew_one(&self, app: &App) -> Result<()> {
-        let ipa = self.store.ipa(&app.source_id)?;
+        let ipa = self.store.ipa(&app.key())?;
         if !ipa.is_file() {
             bail!("The saved IPA is missing. Choose its IPA again");
         }
         let mode = Mode::Renew {
             expires: app.expires,
         };
-        self.unattended(&ipa, mode)?;
+        self.unattended(&ipa, &app.iphone, mode)?;
         Ok(())
     }
 
     /// Installs over the same app with nobody there to ask.
-    fn unattended(&self, ipa: &Path, mode: Mode) -> Result<App> {
+    fn unattended(&self, ipa: &Path, mark: &str, mode: Mode) -> Result<App> {
         // Held by a command in a terminal: as harmless as a missing iPhone, so try again soon.
         let _lock = self
             .store
@@ -655,7 +812,7 @@ impl Worker {
         self.job(async {
             tokio::time::timeout(
                 RENEW_WITHIN,
-                install::install(&self.store, &host, ipa, mode),
+                install::install(&self.store, &host, ipa, mark, mode),
             )
             .await
             .map_err(|_| Stop::Phone("The iPhone went quiet for too long".into()))?
@@ -664,57 +821,65 @@ impl Worker {
     }
 
     /// Shows the problem, and alerts when it is time to.
-    fn fail(&mut self, error: &anyhow::Error, apps: &[App]) {
+    fn fail(&mut self, mark: &str, error: &anyhow::Error, apps: &[App]) {
         let kind = install::trouble(error);
         let at = now();
-        self.failed = Some((kind, at));
         let text = format!("{error:#}");
-        self.host.change(|state| {
-            state.problem = Some(Problem {
-                kind,
-                text: text.clone(),
-            })
+        let watch = self.watch(mark);
+        watch.failed = Some((kind, at));
+        watch.problem = Some(Problem {
+            kind,
+            text: text.clone(),
         });
+        self.show();
 
         let soonest = apps.iter().map(|a| a.expires).min();
-        let alert = self.memory(|memory| {
-            let names: Vec<String> = apps.iter().map(|app| app.name.clone()).collect();
+        let (alert, names, place) = self.memory(|memory| {
+            let names: Vec<String> = apps.iter().map(|app| memory.title(app)).collect();
             memory.note(
                 at,
                 false,
                 format!("{} not renewed: {text}.", self::names(&names)),
             );
-            let alert = renew::should_alert(kind, soonest, memory.last_alert, at);
-            if alert {
-                memory.last_alert = Some(at);
-            }
-            alert
+            let alert = memory.should_alert(mark, kind, soonest, at);
+            (alert, names, memory.place(mark))
         });
         if let (true, Some(soonest)) = (alert, soonest) {
-            (self.host.publish)(Event::Alert(problem_alert(kind, &text, apps, soonest, at)));
+            let alert = problem_alert(kind, &text, &names, &place, soonest, at);
+            (self.host.publish)(Event::Alert(alert));
         }
     }
 
-    fn install(&mut self, ipa: PathBuf) {
+    fn install(&mut self, ipa: PathBuf, mark: Option<String>) {
         self.host.begin("Checking the app".into(), None);
         let host: SharedHost = self.host.clone();
-        let result = self
-            .backed_up(&ipa)
-            .and_then(|()| self.store.lock())
-            .and_then(|_lock| self.job(install::install(&self.store, &host, &ipa, Mode::Ask)));
+        // First, because the backup question is about the app on that iPhone.
+        let mark = mark.map_or_else(
+            || {
+                let _lock = self.store.lock()?;
+                self.job(install::pick_phone(&self.store, host.as_ref()))
+            },
+            Ok,
+        );
+        let result = mark.and_then(|mark| {
+            self.backed_up(&ipa, &mark)?;
+            let _lock = self.store.lock()?;
+            self.job(install::install(&self.store, &host, &ipa, &mark, Mode::Ask))
+        });
         match result {
             Ok(Some(app)) => {
-                self.failed = None;
-                self.host.change(|state| state.problem = None);
-                self.done(true, format!("{} {} is installed.", app.name, app.version));
+                self.watch(&app.iphone).well();
+                self.show();
+                let title = self.memory(|memory| memory.title(&app));
+                self.done(true, format!("{title} {} is installed.", app.version));
             }
             Ok(None) => {}
             Err(error) => self.report(&error),
         }
     }
 
-    fn app(&self, id: &str) -> Option<App> {
-        self.memory(|memory| memory.apps.iter().find(|app| app.id == id).cloned())
+    fn app(&self, key: &str) -> Option<App> {
+        self.memory(|memory| memory.apps.iter().find(|app| app.key() == key).cloned())
     }
 
     /// Copies an app's data to this PC and says what the copy holds.
@@ -748,7 +913,7 @@ impl Worker {
         self.host.begin("Reading the saved copies".into(), None);
         let mut copies: Vec<(i64, Copy)> = self
             .store
-            .all_copies(&app.source_id)?
+            .all_copies(&app.key())?
             .into_iter()
             .filter_map(|(at, zip)| Some((at, Copy::unpack(&zip).ok()?)))
             .collect();
@@ -776,7 +941,10 @@ impl Worker {
         let _lock = self.store.lock()?;
         host.begin(format!("Saving the present data of {}", app.name), None);
         reading(RESTORE_WITHIN, async {
-            let (phone, apps) = install::find_phone(host).await?;
+            let (phone, apps) = install::find_phone(&self.store, host, &app.iphone).await?;
+            if !copy.is_from(&phone.udid, &app.iphone) {
+                bail!("This copy is from another iPhone. Nothing was changed");
+            }
             let there = on_phone(&apps, app)?;
             if plan::is_newer(&there.build, &copy.about.build) {
                 bail!(
@@ -839,7 +1007,7 @@ impl Worker {
             Ok(Some(now)) => {
                 self.memory(|memory| {
                     let held = &mut memory.held;
-                    held.insert(app.source_id.clone(), app.build.clone());
+                    held.insert(app.key(), app.build.clone());
                 });
                 self.done(
                     true,
@@ -855,7 +1023,7 @@ impl Worker {
     }
 
     fn back_to(&self, app: &App) -> Result<Option<App>> {
-        let ipa = self.store.previous_ipa(&app.source_id)?;
+        let ipa = self.store.previous_ipa(&app.key())?;
         if !ipa.is_file() {
             bail!("The previous version is no longer on this PC");
         }
@@ -871,45 +1039,57 @@ impl Worker {
         self.host.begin("Checking the app".into(), None);
         let _lock = self.store.lock()?;
         let host: SharedHost = self.host.clone();
-        self.job(install::install(&self.store, &host, &ipa, Mode::Ask))
+        self.job(install::install(
+            &self.store,
+            &host,
+            &ipa,
+            &app.iphone,
+            Mode::Ask,
+        ))
     }
 
     /// Asks the iPhone now and then what is on it: another tool may have changed or renewed an
     /// app, and there may be new crash reports.
-    fn visit(&mut self) {
-        let wait = (0..VISIT_EVERY).contains(&(self.visit_at - now()));
-        let before = self.memory(|memory| memory.apps.clone());
-        if wait || !self.present || before.is_empty() {
+    fn visit(&mut self, mark: &str) {
+        let memory = self.memory(|memory| memory.clone());
+        let before: Vec<App> = memory.on(mark).cloned().collect();
+        let watch = self.watch(mark);
+        let wait = (0..VISIT_EVERY).contains(&(watch.visit_at - now()));
+        if wait || !watch.present() || before.is_empty() {
             return;
         }
         let Ok(_lock) = self.store.lock() else { return };
-        self.visit_at = now() + VISIT_AGAIN;
+        self.watched
+            .entry(mark.into())
+            .and_modify(|watch| watch.visit_at = now() + VISIT_AGAIN);
+        let host = self.host.as_ref();
         let result = reading(VISIT_WITHIN, async {
-            let phones = phone::connected().await?;
-            let phone = phones.first().context("The iPhone is not there")?;
-            let mut apps = phone::installed_apps(phone).await?;
+            let (phone, mut apps) = install::find_phone(&self.store, host, mark).await?;
+            let phone = &phone;
             apps.retain(|app| before.iter().any(|b| b.id == app.id));
             let expiries = phone::expiries(phone).await?;
-            let crashes = crashes::collect(phone, &apps, &self.store.crash_dir()).await;
+            let crashes = crashes::collect(phone, &apps, &self.store.crash_dir_of(mark)).await;
             Ok((apps, expiries, crashes))
         });
         // The iPhone often falls asleep, and the next visit comes soon, so only the log says so.
         let (installed, expiries, crashes) = match result {
             Ok(found) => found,
             Err(error) => {
-                let text = format!("Could not look at the iPhone: {error:#}");
-                if self.visit_failed != text {
+                let text = format!("Could not look at {}: {error:#}", memory.place(mark));
+                if self.watch(mark).visit_failed != text {
                     self.host.say(&text);
-                    self.visit_failed = text;
+                    self.watch(mark).visit_failed = text;
                 }
                 return;
             }
         };
-        self.visit_failed.clear();
-        self.host.say("Looked at the apps on the iPhone.");
-        self.visit_at = now() + VISIT_EVERY - 1;
+        let watch = self.watch(mark);
+        watch.visit_failed.clear();
+        watch.visit_at = now() + VISIT_EVERY - 1;
+        self.host
+            .say(&format!("Looked at the apps on {}.", memory.place(mark)));
         let apps = self.memory(|memory| {
-            for app in &mut memory.apps {
+            for app in memory.apps.iter_mut().filter(|app| app.iphone == mark) {
                 if let Some(now) = installed.iter().find(|i| i.id == app.id) {
                     app.version = now.version.clone();
                     app.build = now.build.clone();
@@ -918,7 +1098,7 @@ impl Worker {
                     app.expires = *expires;
                 }
             }
-            memory.apps.clone()
+            memory.on(mark).cloned().collect::<Vec<App>>()
         });
         match crashes {
             Ok(crashes) => self.crashed(&apps, &crashes),
@@ -929,6 +1109,7 @@ impl Worker {
 
     fn crashed(&self, apps: &[App], crashes: &[crashes::Crash]) {
         for app in apps {
+            let name = self.memory(|memory| memory.title(app));
             let of_app: Vec<_> = crashes.iter().filter(|c| c.id == app.id).collect();
             if of_app.is_empty() {
                 continue;
@@ -938,7 +1119,7 @@ impl Worker {
                 count => format!("{count} crash reports"),
             };
             if of_app.iter().any(|crash| crash.build == app.build) {
-                let title = format!("{} {} crashed", app.name, app.version);
+                let title = format!("{name} {} crashed", app.version);
                 self.done(false, format!("{title}. Saved {reports}."));
                 (self.host.publish)(Event::Alert(Alert {
                     title,
@@ -946,7 +1127,7 @@ impl Worker {
                     button: Some("Open"),
                 }));
             } else {
-                let text = format!("Saved {reports} of earlier versions of {}.", app.name);
+                let text = format!("Saved {reports} of earlier versions of {name}.");
                 self.host.say(&text);
                 self.memory(|memory| memory.note(now(), true, text));
             }
@@ -969,22 +1150,28 @@ impl Worker {
         };
         let memory = self.memory(|memory| memory.clone());
 
-        let phone = reading(CHECK_WITHIN, async {
-            let phones = phone::connected().await?;
-            let phone = phones.first().context(
-                "Not there now. Unlock it on this Wi-Fi, or plug it in, and check again",
-            )?;
-            let apps = phone::installed_apps(phone).await?;
-            if phone::developer_mode(phone).await == Some(false) {
-                bail!("Turn on Settings > Privacy & Security > Developer Mode on the iPhone");
-            }
-            let used = apps.iter().filter(|app| app.sideloaded).count();
-            Ok(format!(
-                "Answers. It has {used} of the {} apps a free Apple ID allows",
-                plan::FREE_APP_LIMIT
-            ))
-        });
-        add("iPhone", phone);
+        for mark in memory.marks() {
+            let phone = reading(CHECK_WITHIN, async {
+                let udid = memory.iphone(&mark).map(|p| p.udid.as_str());
+                let phones = phone::connected(udid).await?;
+                let phone = phones
+                    .iter()
+                    .find(|phone| memory.may_be(&phone.udid, &mark))
+                    .context(
+                        "Not there now. Unlock it on this Wi-Fi, or plug it in, and check again",
+                    )?;
+                let apps = phone::installed_apps(phone).await?;
+                if phone::developer_mode(phone).await == Some(false) {
+                    bail!("Turn on Settings > Privacy & Security > Developer Mode on the iPhone");
+                }
+                let used = apps.iter().filter(|app| app.sideloaded).count();
+                Ok(format!(
+                    "Answers. It has {used} of the {} apps a free Apple ID allows",
+                    plan::FREE_APP_LIMIT
+                ))
+            });
+            add(&memory.iphone_name(&mark), phone);
+        }
 
         let account = match self.store.account() {
             Ok(Some(_)) => Ok("Saved on this PC".into()),
@@ -1002,10 +1189,7 @@ impl Worker {
         add("Apple's servers", apple);
 
         for app in &memory.apps {
-            let file = self
-                .store
-                .ipa(&app.source_id)
-                .map(|path| inbox::read(&path));
+            let file = self.store.ipa(&app.key()).map(|path| inbox::read(&path));
             let result = match file {
                 Ok(Some(ipa)) if ipa.build == app.build => {
                     let left = renew::left_text(app.expires, now());
@@ -1018,7 +1202,9 @@ impl Worker {
                 )),
                 _ => Err(anyhow!("The saved file is missing. Choose its IPA again")),
             };
-            add(&app.name, result);
+            add(&memory.title(app), result);
+        }
+        for app in behind(&memory.apps) {
             if let Some(repo) = memory.settings.builds.get(&app.source_id) {
                 let github = github::reachable(repo).map(|()| "Can be read".into());
                 add(&format!("{} on GitHub", app.name), github);
@@ -1028,26 +1214,26 @@ impl Worker {
     }
 
     /// Asks about a backup before an app is updated that is only announced.
-    fn backed_up(&self, ipa: &Path) -> Result<()> {
+    fn backed_up(&self, ipa: &Path, mark: &str) -> Result<()> {
         let memory = self.memory(|memory| memory.clone());
         let Some(id) = inbox::read(ipa).map(|ipa| ipa.source_id) else {
             return Ok(());
         };
-        let app = memory.apps.into_iter().find(|app| app.source_id == id);
-        let Some(app) = app.filter(|_| memory.settings.ask_first.contains(&id)) else {
+        let app = memory.on(mark).find(|app| app.source_id == id).cloned();
+        let Some(app) = app.filter(|app| memory.settings.ask_first.contains(&app.key())) else {
             return Ok(());
         };
         let result = self.copy_data(&app);
         let ask = Ask::Backup {
-            name: app.name,
-            last: memory.backups.get(&id).copied(),
+            last: memory.backups.get(&app.key()).copied(),
+            name: memory.title(&app),
             copied: result.is_ok(),
             text: result.unwrap_or_else(|error| format!("{error:#}")),
         };
         if self.host.ask(ask)? != Answer::Yes {
             bail!("No backup yet");
         }
-        self.memory(|memory| memory.backups.insert(id, now()));
+        self.memory(|memory| memory.backups.insert(app.key(), now()));
         self.host.begin("Checking the app".into(), None);
         Ok(())
     }
@@ -1066,8 +1252,7 @@ impl Worker {
         lock(&self.host.credentials).take();
         match result {
             Ok(()) => {
-                self.failed = None;
-                self.host.change(|state| state.problem = None);
+                self.all_well();
                 self.host.finish(true, "Signed in to Apple.".into());
             }
             Err(error) => self.report(&error),
@@ -1081,17 +1266,18 @@ impl Worker {
         }
     }
 
-    fn forget(&self, id: &str) {
-        let source = self.memory(|memory| {
-            let index = memory.apps.iter().position(|a| a.id == id)?;
-            let id = memory.apps.remove(index).source_id;
-            memory.previous.remove(&id);
-            memory.held.remove(&id);
-            memory.announced.remove(&id);
-            Some(id)
+    fn forget(&self, key: &str) {
+        let known = self.memory(|memory| {
+            let index = memory.apps.iter().position(|app| app.key() == key)?;
+            memory.previous.remove(key);
+            memory.held.remove(key);
+            memory.announced.remove(key);
+            Some(memory.apps.remove(index))
         });
-        let Some(id) = source else { return };
-        let ipas = [self.store.ipa(&id), self.store.previous_ipa(&id)];
+        if known.is_none() {
+            return;
+        }
+        let ipas = [self.store.ipa(key), self.store.previous_ipa(key)];
         for ipa in ipas.into_iter().flatten() {
             std::fs::remove_file(ipa).ok();
         }
@@ -1123,7 +1309,7 @@ fn reading<T>(within: Duration, work: impl Future<Output = Result<T>>) -> Result
 pub fn save_data(store: &Store, host: &dyn Host, app: &App) -> Result<String> {
     let _lock = store.lock()?;
     let copy = reading(COPY_WITHIN, async {
-        let (phone, apps) = install::find_phone(host).await?;
+        let (phone, apps) = install::find_phone(store, host, &app.iphone).await?;
         copy::read(&phone, on_phone(&apps, app)?).await
     })?;
     keep(store, host, app, &copy, None)
@@ -1138,12 +1324,15 @@ fn keep(
     also: Option<i64>,
 ) -> Result<String> {
     let at = now();
-    store.save_copy(&app.source_id, at, &copy.pack()?, also)?;
+    store.save_copy(&app.key(), at, &copy.pack()?, also)?;
     let text = copy.text();
     host.say(&format!("Saved the data of {}: {text}.", app.name));
     let mut memory = store.memory()?;
-    memory.copies.insert(app.source_id.clone(), at);
-    let past = format!("Saved the data of {} on this PC ({text}).", app.name);
+    memory.copies.insert(app.key(), at);
+    let past = format!(
+        "Saved the data of {} on this PC ({text}).",
+        memory.title(app)
+    );
     memory.note(at, true, past);
     store.save_memory(&memory)?;
     Ok(text)
@@ -1158,12 +1347,49 @@ fn on_phone<'a>(apps: &'a [InstalledApp], app: &App) -> Result<&'a InstalledApp>
 /// Copies new crash reports of the kept apps to this PC. Not for async code.
 pub fn save_crashes(store: &Store, host: &dyn Host) -> Result<Vec<crashes::Crash>> {
     let _lock = store.lock()?;
-    let kept = store.memory()?.apps;
-    reading(COPY_WITHIN, async {
-        let (phone, mut apps) = install::find_phone(host).await?;
-        apps.retain(|app| kept.iter().any(|k| k.id == app.id));
-        crashes::collect(&phone, &apps, &store.crash_dir()).await
-    })
+    let memory = store.memory()?;
+    let mut crashes = Vec::new();
+    let mut failure = None;
+    for mark in memory.marks() {
+        let found = reading(COPY_WITHIN, async {
+            let (phone, mut apps) = install::find_phone(store, host, &mark).await?;
+            apps.retain(|app| memory.on(&mark).any(|kept| kept.id == app.id));
+            crashes::collect(&phone, &apps, &store.crash_dir_of(&mark)).await
+        });
+        match found {
+            Ok(found) => crashes.extend(found),
+            Err(error) => failure = Some(error),
+        }
+    }
+    match failure {
+        Some(error) if crashes.is_empty() => Err(error),
+        _ => Ok(crashes),
+    }
+}
+
+fn update_key(app: &App, ipa: &Ipa) -> UpdateKey {
+    (app.iphone.clone(), ipa.path.clone(), ipa.build.clone())
+}
+
+/// Each app once, from the iPhone with the oldest build of it, which any newer build helps.
+fn behind(apps: &[App]) -> Vec<&App> {
+    let mut oldest: Vec<&App> = Vec::new();
+    for app in apps {
+        match oldest.iter_mut().find(|a| a.source_id == app.source_id) {
+            Some(other) if plan::is_newer(&app.build, &other.build) => *other = app,
+            Some(_) => {}
+            None => oldest.push(app),
+        }
+    }
+    oldest
+}
+
+fn capital(text: &str) -> String {
+    let mut letters = text.chars();
+    match letters.next() {
+        Some(first) if text.starts_with("your ") => first.to_uppercase().chain(letters).collect(),
+        _ => text.into(),
+    }
 }
 
 fn names(names: &[String]) -> String {
@@ -1174,22 +1400,31 @@ fn names(names: &[String]) -> String {
     }
 }
 
-fn ready_alert(app: &App, ipa: &Ipa) -> Alert {
+fn ready_alert(name: &str, ipa: &Ipa) -> Alert {
     Alert {
-        title: format!("{} {} is ready", app.name, ipa.version),
+        title: format!("{name} {} is ready", ipa.version),
         text: "Back up the app if you need to, then install it on the Files page.".into(),
         button: Some("Open"),
     }
 }
 
-fn problem_alert(kind: Trouble, error: &str, apps: &[App], soonest: i64, at: i64) -> Alert {
-    let apps: Vec<String> = apps.iter().map(|a| a.name.clone()).collect();
+fn problem_alert(
+    kind: Trouble,
+    error: &str,
+    apps: &[String],
+    place: &str,
+    soonest: i64,
+    at: i64,
+) -> Alert {
     let left = renew::left_text(soonest, at);
-    let title = format!("{}: {left}", names(&apps));
+    let title = format!("{}: {left}", names(apps));
     match kind {
         Trouble::Phone => Alert {
             title,
-            text: "Your iPhone can't be found. Unlock it on this Wi-Fi, or plug it in.".into(),
+            text: format!(
+                "{} can't be found. Unlock it on this Wi-Fi, or plug it in.",
+                capital(place)
+            ),
             button: Some("Try now"),
         },
         Trouble::SignIn => Alert {
@@ -1197,7 +1432,7 @@ fn problem_alert(kind: Trouble, error: &str, apps: &[App], soonest: i64, at: i64
             text: if soonest - at > DAY {
                 format!(
                     "Renewal is paused. {} still works, with {left}.",
-                    names(&apps)
+                    names(apps)
                 )
             } else {
                 format!("Renewal is paused. {title}.")
@@ -1362,6 +1597,7 @@ mod tests {
 
     fn app(name: &str) -> App {
         App {
+            iphone: String::new(),
             source_id: "a".into(),
             id: "a.T".into(),
             name: name.into(),
@@ -1373,13 +1609,41 @@ mod tests {
 
     #[test]
     fn alerts_name_the_apps_and_what_to_do() {
-        let apps = [app("One"), app("Two")];
-        let alert = problem_alert(Trouble::Phone, "", &apps, 2 * DAY, 0);
+        let apps = ["One".to_string(), "Two".to_string()];
+        let alert = problem_alert(Trouble::Phone, "", &apps, "your iPhone", 2 * DAY, 0);
+        assert!(alert.text.starts_with("Your iPhone can't"));
         assert_eq!(alert.title, "One and Two: 2 days left");
         assert_eq!(alert.button, Some("Try now"));
-        let alert = problem_alert(Trouble::Other, "Apple said no", &apps[..1], 0, 0);
+        let alert = problem_alert(Trouble::Other, "Apple said no", &apps[..1], "Spare", 0, 0);
         assert_eq!(alert.title, "One: expired");
         assert!(alert.text.contains("Apple said no"));
+    }
+
+    #[test]
+    fn an_iphone_that_is_away_waits_and_tries_again_when_it_is_back() {
+        let mut watch = Watch::new(0);
+        assert!(watch.waits(60), "asleep is no problem yet");
+        assert!(!watch.waits(2 * HOUR));
+        watch.failed = Some((Trouble::Phone, 2 * HOUR));
+        assert!(watch.waits(2 * HOUR + 60));
+        watch.saw("wifi", 2 * HOUR + 61);
+        assert!(!watch.waits(2 * HOUR + 61));
+        // Apple saying no is not helped by the iPhone coming back.
+        watch.failed = Some((Trouble::Other, 2 * HOUR));
+        assert!(watch.waits(2 * HOUR + 61));
+    }
+
+    #[test]
+    fn one_look_at_github_serves_the_iphone_that_is_behind() {
+        let build = |mark: &str, build: &str| App {
+            iphone: mark.into(),
+            build: build.into(),
+            ..app("One")
+        };
+        let apps = [build("", "9"), build("spare", "7")];
+        let behind = behind(&apps);
+        assert_eq!(behind.len(), 1);
+        assert_eq!(behind[0].build, "7");
     }
 
     fn host(answers: Receiver<Answer>) -> WindowHost {

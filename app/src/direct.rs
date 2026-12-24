@@ -12,6 +12,8 @@ use idevice::pairing_file::PairingFile;
 use plume_utils::{Device, Direct};
 use socket2::SockRef;
 
+use crate::iphones::same;
+
 const SERVICE: &str = "_apple-mobdev2._tcp.local";
 const MULTICAST: (Ipv4Addr, u16) = (Ipv4Addr::new(224, 0, 0, 251), 5353);
 const SEARCH: Duration = Duration::from_secs(4);
@@ -22,6 +24,18 @@ const ANSWER: Duration = Duration::from_secs(15);
 pub struct Trusted {
     udid: String,
     pairing: PairingFile,
+}
+
+impl Trusted {
+    pub fn udid(&self) -> &str {
+        &self.udid
+    }
+}
+
+/// The trusted iPhones besides this one.
+pub fn others(udid: &str) -> Vec<String> {
+    let trusted = trusted().into_iter().map(|t| t.udid);
+    trusted.filter(|other| !same(other, udid)).collect()
 }
 
 /// Every iPhone that trusts this PC.
@@ -42,10 +56,12 @@ fn trusted() -> Vec<Trusted> {
         .collect()
 }
 
-/// Trusted iPhones that answer on this Wi-Fi, with their addresses.
-pub async fn search() -> Vec<(Trusted, IpAddr)> {
-    tokio::task::spawn_blocking(|| {
-        let trusted = trusted();
+/// Trusted iPhones that answer on this Wi-Fi, with their addresses, besides those in `known`.
+pub async fn search(known: &[String]) -> Vec<(Trusted, IpAddr)> {
+    let known = known.to_vec();
+    tokio::task::spawn_blocking(move || {
+        let mut trusted = trusted();
+        trusted.retain(|t| known.iter().all(|udid| !same(udid, &t.udid)));
         let ids: Vec<&str> = trusted
             .iter()
             .map(|t| t.pairing.wifi_mac_address.as_str())

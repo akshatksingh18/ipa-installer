@@ -5,7 +5,7 @@ use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Result, anyhow, bail};
 use dialoguer::{Input, Select};
 
 use ipa_installer::host::{SharedHost, Terminal};
@@ -70,7 +70,8 @@ async fn run(args: &[&str]) -> Result<()> {
         ["track", ipa] => {
             let store = Store::open()?;
             let _lock = store.lock()?;
-            let app = install::track(&store, host.as_ref(), Path::new(ipa)).await?;
+            let mark = install::pick_phone(&store, host.as_ref()).await?;
+            let app = install::track(&store, host.as_ref(), Path::new(ipa), &mark).await?;
             println!("  {} will be kept renewed.", app.name);
             Ok(())
         }
@@ -101,7 +102,9 @@ async fn run(args: &[&str]) -> Result<()> {
 async fn install(host: &SharedHost, ipa: &Path, mode: Mode) -> Result<()> {
     let store = Store::open()?;
     let _lock = store.lock()?;
-    if install::install(&store, host, ipa, mode).await?.is_some() {
+    let mark = install::pick_phone(&store, host.as_ref()).await?;
+    let done = install::install(&store, host, ipa, &mark, mode).await?;
+    if done.is_some() {
         println!("\nDone.");
     }
     Ok(())
@@ -120,12 +123,18 @@ async fn sign_in(host: &SharedHost) -> Result<()> {
 
 fn save_data(name: &str) -> Result<()> {
     let store = Store::open()?;
-    let apps = store.memory()?.apps;
-    let app = apps
-        .iter()
-        .find(|app| app.name.eq_ignore_ascii_case(name))
-        .with_context(|| format!("{name} is not one of the renewed apps"))?;
-    worker::save_data(&store, &Terminal, app).map(drop)
+    let mut apps = store.memory()?.apps;
+    apps.retain(|app| app.name.eq_ignore_ascii_case(name));
+    if apps.is_empty() {
+        bail!("{name} is not one of the renewed apps");
+    }
+    // On every iPhone that has it. One that is away must not stop the other.
+    let mut result = Ok(());
+    for app in &apps {
+        let saved = worker::save_data(&store, &Terminal, app).map(drop);
+        result = result.and(saved);
+    }
+    result
 }
 
 fn crash_reports() -> Result<()> {
@@ -141,21 +150,23 @@ fn crash_reports() -> Result<()> {
 /// Writes the newest copy of each app's data as a plain zip file.
 fn export(folder: &Path) -> Result<()> {
     let store = Store::open()?;
-    for app in store.memory()?.apps {
-        let Some((at, zip)) = store.last_copy(&app.source_id)? else {
-            println!("  {}: nothing saved yet", app.name);
+    let memory = store.memory()?;
+    for app in &memory.apps {
+        let name = memory.title(app);
+        let Some((at, zip)) = store.last_copy(&app.key())? else {
+            println!("  {name}: nothing saved yet");
             continue;
         };
-        let file = folder.join(github::safe_name(&format!("{} {at}.zip", app.name)));
+        let file = folder.join(github::safe_name(&format!("{name} {at}.zip")));
         std::fs::write(&file, zip)?;
-        println!("  {}: {}", app.name, file.display());
+        println!("  {name}: {}", file.display());
     }
     Ok(())
 }
 
 async fn check() -> Result<()> {
     println!("iPhone");
-    let phones = phone::connected().await?;
+    let phones = phone::connected(None).await?;
     if phones.is_empty() {
         println!("  No iPhone found by cable or Wi-Fi.");
     }
@@ -165,7 +176,7 @@ async fn check() -> Result<()> {
         }
     }
     println!("Wi-Fi without Apple's device service");
-    let direct = phone::on_wifi().await;
+    let direct = phone::on_wifi(&[]).await;
     if direct.is_empty() {
         println!("  No trusted iPhone answered.");
     }

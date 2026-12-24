@@ -10,6 +10,7 @@ use plume_core::MachO;
 use plume_utils::{Bundle, Device, Package, PlistInfoTrait, Signer, SignerMode, SignerOptions};
 
 use crate::host::{Host, Review, SharedHost, Step, Unattended};
+use crate::iphones::MAIN;
 use crate::plan::{InstalledApp, Outcome};
 use crate::renew::{App, HOUR, Trouble};
 use crate::store::Store;
@@ -64,11 +65,13 @@ pub enum Mode {
     Renew { expires: i64 },
 }
 
-/// Installs or updates an app, and keeps its IPA for renewal. `None` when the person said no.
+/// Installs or updates an app on the iPhone with this mark, and keeps its IPA for renewal. `None`
+/// when the person said no.
 pub async fn install(
     store: &Store,
     host: &SharedHost,
     ipa: &Path,
+    mark: &str,
     mode: Mode,
 ) -> Result<Option<App>> {
     let asks = mode == Mode::Ask;
@@ -80,7 +83,7 @@ pub async fn install(
     let host = &host;
 
     host.step(Step::Phone);
-    let (mut phone, apps) = find_phone(host.as_ref()).await?;
+    let (mut phone, apps) = find_phone(store, host.as_ref(), mark).await?;
     let package = Staged::open(ipa)?;
     host.say(&package.label());
 
@@ -179,13 +182,13 @@ pub async fn install(
     host.say("Signed.");
 
     host.step(Step::Send);
-    send(host, &mut phone, bundle.bundle_dir()).await?;
+    send(store, host, mark, &mut phone, bundle.bundle_dir()).await?;
 
     host.step(Step::Confirm);
     let now = match phone::installed_apps(&phone).await {
         Ok(now) => now,
         Err(_) => {
-            let found = find_again(host.as_ref(), &phone).await?;
+            let found = find_phone(store, host.as_ref(), mark).await?;
             phone = found.0;
             found.1
         }
@@ -208,6 +211,7 @@ pub async fn install(
     }
 
     let app = App {
+        iphone: mark.into(),
         source_id: package.source_id.clone(),
         id,
         name: app.name.clone(),
@@ -220,11 +224,11 @@ pub async fn install(
 }
 
 /// Keeps an app renewed that another tool installed, without installing it again.
-pub async fn track(store: &Store, host: &dyn Host, ipa: &Path) -> Result<App> {
+pub async fn track(store: &Store, host: &dyn Host, ipa: &Path, mark: &str) -> Result<App> {
     let account = store
         .account()?
         .context("Sign in first with \"ipa-installer sign-in\"")?;
-    let (phone, apps) = find_phone(host).await?;
+    let (phone, apps) = find_phone(store, host, mark).await?;
     let package = Staged::open(ipa)?;
     let id = plan::signed_id(&package.source_id, &account.team_id);
     let Outcome::Update(now) = plan::outcome(&package.source_id, &id, &apps) else {
@@ -245,6 +249,7 @@ pub async fn track(store: &Store, host: &dyn Host, ipa: &Path) -> Result<App> {
         .get(&id)
         .context("The iPhone does not say when this app expires")?;
     let app = App {
+        iphone: mark.into(),
         source_id: package.source_id.clone(),
         id,
         name: now.name,
@@ -257,7 +262,7 @@ pub async fn track(store: &Store, host: &dyn Host, ipa: &Path) -> Result<App> {
 }
 
 fn remember(store: &Store, ipa: &Path, app: &App) -> Result<()> {
-    let id = &app.source_id;
+    let id = &app.key();
     let old = inbox::read(&store.ipa(id)?).filter(|old| old.build != app.build);
     store.save_ipa(id, ipa, old.is_some())?;
     let mut memory = store.memory()?;
@@ -274,42 +279,82 @@ fn remember(store: &Store, ipa: &Path, app: &App) -> Result<()> {
     store.save_memory(&memory)
 }
 
-/// Finds the iPhone and lists its apps, giving a sleeping one time to come back.
-pub async fn find_phone(host: &dyn Host) -> Result<(Device, Vec<InstalledApp>)> {
+/// Finds the iPhone with this mark and lists its apps, giving a sleeping one time to come back.
+/// Asks nothing and never takes another one.
+pub async fn find_phone(
+    store: &Store,
+    host: &dyn Host,
+    mark: &str,
+) -> Result<(Device, Vec<InstalledApp>)> {
+    let (phone, apps, _) = find(store, host, Some(mark)).await?;
+    Ok((phone, apps))
+}
+
+/// Lets the person pick when several iPhones are there, and gives the mark of the one to use. One
+/// that is new here is remembered.
+pub async fn pick_phone(store: &Store, host: &dyn Host) -> Result<String> {
+    Ok(find(store, host, None).await?.2)
+}
+
+async fn find(
+    store: &Store,
+    host: &dyn Host,
+    wanted: Option<&str>,
+) -> Result<(Device, Vec<InstalledApp>, String)> {
     let start = Instant::now();
     let mut told = false;
+    let mut picked: Option<String> = None;
     loop {
-        let mut phones = phone::connected()
+        let memory = store.memory()?;
+        let known = wanted.and_then(|mark| memory.iphone(mark));
+        let udid = picked.as_deref().or(known.map(|p| p.udid.as_str()));
+        let mut phones = phone::connected(udid)
             .await
             .map_err(|e| Stop::Phone(format!("{e:#}")))?;
-        // Only a single iPhone on Wi-Fi is worth waiting for: a cable does not drop.
+        if let Some(mark) = wanted {
+            phones.retain(|phone| memory.may_be(&phone.udid, mark));
+        }
+        if wanted.is_none() && phones.len() > 1 {
+            let names: Vec<String> = phones
+                .iter()
+                .map(|p| {
+                    let cable = phone::is_on_cable(p);
+                    format!("{} ({})", p.name, if cable { "cable" } else { "Wi-Fi" })
+                })
+                .collect();
+            let phone = phones.swap_remove(host.choose("Which iPhone?", &names)?);
+            picked = Some(phone.udid.clone());
+            phones = vec![phone];
+        }
+
+        // Only an iPhone on Wi-Fi is worth waiting for: a cable does not drop.
         let mut wait = phones.is_empty();
-        let phone = match phones.len() {
-            0 => None,
-            1 => {
-                wait = !phone::is_on_cable(&phones[0]);
-                Some(phones.remove(0))
-            }
-            _ => {
-                let names: Vec<String> = phones.iter().map(|p| p.to_string()).collect();
-                Some(phones.remove(host.choose("Which iPhone?", &names)?))
-            }
+        let mut problem = match wanted {
+            Some(mark) if memory.marks().len() > 1 => format!(
+                "{} was not found. Unlock it on this Wi-Fi, or plug it in",
+                memory.iphone_name(mark)
+            ),
+            _ => "No iPhone found. Unlock it on this Wi-Fi, or plug it in".to_string(),
         };
-        let problem = match phone {
-            None => "No iPhone found. Unlock it on this Wi-Fi, or plug it in".to_string(),
-            Some(phone) => match phone::installed_apps(&phone).await {
-                Ok(apps) => {
-                    let how = if phone::is_on_cable(&phone) {
-                        "cable"
-                    } else {
-                        "Wi-Fi"
-                    };
-                    host.say(&format!("Connected by {how}."));
-                    return Ok((phone, apps));
+        for phone in phones {
+            let cable = phone::is_on_cable(&phone);
+            match phone::installed_apps(&phone).await {
+                Ok(apps) => match identify(store, host, &phone, &apps, wanted).await? {
+                    Some(mark) => {
+                        let how = if cable { "cable" } else { "Wi-Fi" };
+                        host.say(&format!("Connected by {how}."));
+                        return Ok((phone, apps, mark));
+                    }
+                    None => {
+                        problem = "This PC cannot tell yet which iPhone your apps are on. Click \"Renew all now\" and answer the question".into();
+                    }
+                },
+                Err(error) => {
+                    wait |= !cable;
+                    problem = format!("{error:#}");
                 }
-                Err(error) => format!("{error:#}"),
-            },
-        };
+            }
+        }
         if !wait || start.elapsed() >= WAKE_WITHIN {
             return Err(Stop::Phone(problem).into());
         }
@@ -321,17 +366,53 @@ pub async fn find_phone(host: &dyn Host) -> Result<(Device, Vec<InstalledApp>)> 
     }
 }
 
-/// Finds the same iPhone again after it went quiet.
-async fn find_again(host: &dyn Host, before: &Device) -> Result<(Device, Vec<InstalledApp>)> {
-    let (phone, apps) = find_phone(host).await?;
-    if phone.udid != before.udid {
-        return Err(Stop::Phone("Another iPhone answered".into()).into());
+/// Which iPhone this is. `None` when that would need a person and none was asked for.
+async fn identify(
+    store: &Store,
+    host: &dyn Host,
+    phone: &Device,
+    apps: &[InstalledApp],
+    wanted: Option<&str>,
+) -> Result<Option<String>> {
+    let memory = store.memory()?;
+    let mut main = false;
+    if memory.mark_of(&phone.udid).is_none() {
+        if memory.iphone(MAIN).is_none() {
+            let expiries = phone::expiries(phone).await.unwrap_or_default();
+            main = memory.is_main(apps, &expiries);
+            if !main && wanted.is_none() {
+                main = memory.is_new()
+                    || host.confirm(
+                        &format!(
+                            "Is {} the iPhone you have used with IPA Installer until now?",
+                            phone.name
+                        ),
+                        false,
+                    )?;
+            }
+        }
+        if !main && wanted.is_some() {
+            return Ok(None);
+        }
     }
-    Ok((phone, apps))
+    // Read again: a question can wait for minutes.
+    let mut memory = store.memory()?;
+    let before = memory.iphones.clone();
+    let mark = memory.meet(&phone.udid, &phone.name, main);
+    if memory.iphones != before {
+        store.save_memory(&memory)?;
+    }
+    Ok(Some(mark))
 }
 
 /// Sends the signed app, starting over when a sleeping iPhone drops the connection.
-async fn send(host: &SharedHost, phone: &mut Device, app: &PathBuf) -> Result<()> {
+async fn send(
+    store: &Store,
+    host: &SharedHost,
+    mark: &str,
+    phone: &mut Device,
+    app: &PathBuf,
+) -> Result<()> {
     let mut tries = 1;
     loop {
         let progress = host.clone();
@@ -345,7 +426,7 @@ async fn send(host: &SharedHost, phone: &mut Device, app: &PathBuf) -> Result<()
             Ok(()) => return Ok(()),
             Err(error) if dropped(&error) && tries < 3 => {
                 host.say("The iPhone went quiet. Sending the app again.");
-                *phone = find_again(host.as_ref(), phone).await?.0;
+                *phone = find_phone(store, host.as_ref(), mark).await?.0;
                 tries += 1;
             }
             Err(error) => return Err(explain_install(error)),

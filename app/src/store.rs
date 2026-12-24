@@ -101,20 +101,20 @@ impl Store {
         Ok(dir)
     }
 
-    pub fn ipa(&self, source_id: &str) -> Result<PathBuf> {
-        Ok(self.ipa_dir()?.join(format!("{}.ipa", plain(source_id))))
+    pub fn ipa(&self, key: &str) -> Result<PathBuf> {
+        Ok(self.ipa_dir()?.join(format!("{}.ipa", plain(key))))
     }
 
     /// The IPA that was installed before the last one.
-    pub fn previous_ipa(&self, source_id: &str) -> Result<PathBuf> {
+    pub fn previous_ipa(&self, key: &str) -> Result<PathBuf> {
         let dir = self.dir.join("previous");
         fs::create_dir_all(&dir)?;
-        Ok(dir.join(format!("{}.ipa", plain(source_id))))
+        Ok(dir.join(format!("{}.ipa", plain(key))))
     }
 
     /// Keeps the IPA for renewal. With `replaces`, the one kept so far becomes the previous one.
-    pub fn save_ipa(&self, source_id: &str, from: &Path, replaces: bool) -> Result<()> {
-        let to = self.ipa(source_id)?;
+    pub fn save_ipa(&self, key: &str, from: &Path, replaces: bool) -> Result<()> {
+        let to = self.ipa(key)?;
         if from.canonicalize().ok() == to.canonicalize().ok() {
             return Ok(());
         }
@@ -122,7 +122,7 @@ impl Store {
         fs::copy(from, &temp).with_context(|| format!("Could not copy {}", from.display()))?;
         // After the copy, because `from` may be the previous one.
         if replaces && to.is_file() {
-            fs::rename(&to, self.previous_ipa(source_id)?)?;
+            fs::rename(&to, self.previous_ipa(key)?)?;
         }
         fs::rename(&temp, &to)?;
         Ok(())
@@ -132,15 +132,20 @@ impl Store {
         self.dir.join("crashes")
     }
 
+    /// Crash reports of one iPhone. Two can name theirs the same.
+    pub fn crash_dir_of(&self, mark: &str) -> PathBuf {
+        self.crash_dir().join(plain(mark))
+    }
+
     /// Keeps an encrypted copy of an app's data, and the ones before it up to `COPIES` in all.
     /// Keeps the newest ones, and `keep` as well.
-    pub fn save_copy(&self, source_id: &str, at: i64, zip: &[u8], keep: Option<i64>) -> Result<()> {
+    pub fn save_copy(&self, key: &str, at: i64, zip: &[u8], keep: Option<i64>) -> Result<()> {
         let dir = self.dir.join("copies");
         fs::create_dir_all(&dir)?;
         let temp = dir.join("copy.new");
         fs::write(&temp, protect(zip)?)?;
-        fs::rename(&temp, dir.join(format!("{}@{at}.bin", plain(source_id))))?;
-        let copies = self.copies(source_id);
+        fs::rename(&temp, dir.join(format!("{}@{at}.bin", plain(key))))?;
+        let copies = self.copies(key);
         for (at, old) in copies.iter().rev().skip(COPIES) {
             if Some(*at) != keep {
                 fs::remove_file(old).ok();
@@ -150,8 +155,8 @@ impl Store {
     }
 
     /// The copies of an app's data and when they were made, newest last.
-    fn copies(&self, source_id: &str) -> Vec<(i64, PathBuf)> {
-        let start = format!("{}@", plain(source_id));
+    fn copies(&self, key: &str) -> Vec<(i64, PathBuf)> {
+        let start = format!("{}@", plain(key));
         let mut copies: Vec<_> = fs::read_dir(self.dir.join("copies"))
             .into_iter()
             .flatten()
@@ -167,8 +172,8 @@ impl Store {
     }
 
     /// The newest copy of an app's data as a zip file, and when it was made.
-    pub fn last_copy(&self, source_id: &str) -> Result<Option<(i64, Vec<u8>)>> {
-        let Some((at, path)) = self.copies(source_id).pop() else {
+    pub fn last_copy(&self, key: &str) -> Result<Option<(i64, Vec<u8>)>> {
+        let Some((at, path)) = self.copies(key).pop() else {
             return Ok(None);
         };
         Ok(Some((at, self.copy(&path)?)))
@@ -180,8 +185,8 @@ impl Store {
     }
 
     /// All copies of an app's data as zip files, newest first.
-    pub fn all_copies(&self, source_id: &str) -> Result<Vec<(i64, Vec<u8>)>> {
-        let copies = self.copies(source_id);
+    pub fn all_copies(&self, key: &str) -> Result<Vec<(i64, Vec<u8>)>> {
+        let copies = self.copies(key);
         let newest = copies.iter().rev();
         newest
             .map(|(at, path)| Ok((*at, self.copy(path)?)))
@@ -220,12 +225,11 @@ impl Store {
     }
 }
 
-/// A source ID as a file name.
-fn plain(source_id: &str) -> String {
-    source_id
-        .chars()
+/// An app's key as a file name.
+fn plain(key: &str) -> String {
+    key.chars()
         .map(|c| match c {
-            'a'..='z' | 'A'..='Z' | '0'..='9' | '.' | '-' => c,
+            'a'..='z' | 'A'..='Z' | '0'..='9' | '.' | '-' | '~' => c,
             _ => '_',
         })
         .collect()
@@ -378,6 +382,17 @@ mod tests {
         store.save_ipa("a", &previous, true).unwrap();
         assert_eq!(kept(store.ipa("a").unwrap()), "one");
         assert_eq!(kept(previous), "two");
+
+        // The same app on another iPhone shares nothing with it.
+        let other = crate::iphones::key("0123456789ab", "a.b");
+        assert!(store.all_copies(&other).unwrap().is_empty());
+        store.save_copy(&other, 7, b"spare", None).unwrap();
+        assert_eq!(store.last_copy(&other).unwrap().unwrap().1, b"spare");
+        assert_eq!(store.last_copy("a.b").unwrap().unwrap().0, 6);
+        let other = crate::iphones::key("0123456789ab", "a");
+        store.save_ipa(&other, &two, false).unwrap();
+        assert_eq!(kept(store.ipa("a").unwrap()), "one");
+        assert_eq!(kept(store.ipa(&other).unwrap()), "two");
 
         let lock = store.lock().unwrap();
         assert!(store.lock().is_err());

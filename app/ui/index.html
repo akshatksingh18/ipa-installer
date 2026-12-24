@@ -128,6 +128,8 @@ function put(id, html) {
   part.hidden = !html;
 }
 
+// Names one app on one iPhone, as in iphones.rs.
+const key = app => app.iphone ? `${app.iphone}~${app.source_id}` : app.source_id;
 const now = () => Date.now() / 1000;
 const midnight = seconds => new Date(seconds * 1000).setHours(0, 0, 0, 0);
 const dayIndex = (seconds, from) => Math.round((midnight(seconds) - from) / DAY / 1000);
@@ -230,7 +232,7 @@ function signIn() {
 
 /** What is kept on this PC for an app, besides the version it renews. */
 function kept(app) {
-  const at = S.copies[app.source_id], before = S.previous[app.source_id];
+  const at = S.copies[key(app)], before = S.previous[key(app)];
   return (at ? `Its data was last saved on this PC on ${fullDay(at)} at ${clock(at)}.` : 'Its data was never saved on this PC.') + (before ? ` Version ${esc(before)} is kept to go back to.` : '');
 }
 
@@ -264,9 +266,9 @@ function settings() {
     ${row('Alerts', 'Problems and new versions always alert you.', pick('Alerts', 'alerts', s.alerts, [['needed', 'Only problems'], ['every', 'Problems and renewals']]))}
     ${row('Icon by the clock', 'Renewal runs either way, whenever the PC is awake.', pick('Icon by the clock', 'tray', s.tray, [['true', 'Show'], ['false', 'Hide']]))}
     ${row('Apple ID', S.account ? `${esc(S.account)}, signed in on this PC.` : 'Not signed in.', S.account ? `<button data-do="signout" ${off}>Sign out</button>` : '<button data-do="page-signin">Sign in</button>')}
-    ${S.apps.map(a => row(esc(a.name), forgetting === a.id ? 'It stays on your iPhone, but stops opening when it expires.' : `Version ${esc(a.version)} (build ${esc(a.build)}). ${s.ask_first.includes(a.source_id) ? 'Asks about a backup before each update.' : 'New versions are found in Downloads\\IPAs.'}`, forgetting === a.id ? `<span class="actions"><button data-forget="${esc(a.id)}">Stop renewing</button><button data-do="keep">Keep</button></span>` : `<span class="actions"><select aria-label="New versions of ${esc(a.name)}" data-key="updates" data-id="${esc(a.source_id)}"><option value="on">Install new versions</option><option value="off" ${s.ask_first.includes(a.source_id) ? 'selected' : ''}>Only tell me</option></select><button data-ask-forget="${esc(a.id)}" ${off}>Stop renewing</button></span>`)
+    ${S.apps.map(a => row(esc(a.name), forgetting === key(a) ? 'It stays on your iPhone, but stops opening when it expires.' : `Version ${esc(a.version)} (build ${esc(a.build)}). ${s.ask_first.includes(key(a)) ? 'Asks about a backup before each update.' : 'New versions are found in Downloads\\IPAs.'}`, forgetting === key(a) ? `<span class="actions"><button data-forget="${esc(key(a))}">Stop renewing</button><button data-do="keep">Keep</button></span>` : `<span class="actions"><select aria-label="New versions of ${esc(a.name)}" data-key="updates" data-id="${esc(key(a))}"><option value="on">Install new versions</option><option value="off" ${s.ask_first.includes(key(a)) ? 'selected' : ''}>Only tell me</option></select><button data-ask-forget="${esc(key(a))}" ${off}>Stop renewing</button></span>`)
       + row(`${esc(a.name)} builds from GitHub`, builds(a), `<input aria-label="GitHub repository of ${esc(a.name)}" data-key="builds" data-id="${esc(a.source_id)}" value="${esc(s.builds[a.source_id] ?? '')}" placeholder="owner/name" autocomplete="off" spellcheck="false">`)
-      + row(`${esc(a.name)} data and versions`, kept(a), `<span class="actions"><button data-app-job="copy" data-id="${esc(a.id)}" ${off}>Save data now</button>${S.copies[a.source_id] ? `<button data-app-job="restore" data-id="${esc(a.id)}" ${off}>Put data back</button>` : ''}${S.previous[a.source_id] ? `<button data-app-job="back" data-id="${esc(a.id)}" ${off}>Go back</button>` : ''}</span>`)).join('')}
+      + row(`${esc(a.name)} data and versions`, kept(a), `<span class="actions"><button data-app-job="copy" data-id="${esc(key(a))}" ${off}>Save data now</button>${S.copies[key(a)] ? `<button data-app-job="restore" data-id="${esc(key(a))}" ${off}>Put data back</button>` : ''}${S.previous[key(a)] ? `<button data-app-job="back" data-id="${esc(key(a))}" ${off}>Go back</button>` : ''}</span>`)).join('')}
     ${row('Crash reports', 'Copied from your iPhone every few hours, only for the apps here.', '<button data-do="crashes">Open folder</button>')}
     ${row('Check everything', 'Tests the iPhone, Apple and GitHub. Changes nothing.', `<button data-do="check" ${off}>Check</button>`)}
     ${row('Saved app files', 'The last IPA of each app is kept, because renewing needs it.', '<button data-do="folder">Open folder</button>')}
@@ -304,7 +306,7 @@ function files() {
   return head(...title) + trouble + `<ul class="files">${S.files.map(f => {
     const [label, text, button, action] = FILE[f.status], note = f.note ?? (f.status === 'waiting' ? `Installs ${waits()}` : text);
     const off = ['spare', 'older', 'unclear', 'unreadable'].includes(f.status);
-    const does = action ? `data-do="${action}"` : `data-install="${esc(f.file)}" class="primary"`;
+    const does = action ? `data-do="${action}"` : `data-install="${esc(f.file)}" ${f.iphone === null ? '' : `data-iphone="${esc(f.iphone)}"`} class="primary"`;
     return `<li class="${off ? 'off' : ''}"><div><h3>${esc(fileName(f))}</h3><p class="small quiet">${esc(f.file)}</p></div><div><p class="${f.status === 'failed' ? 't-bad' : ''}">${label}</p>${note ? `<p class="small quiet">${esc(note)}</p>` : ''}</div>${button ? `<button ${does} aria-label="${button} ${esc(fileName(f))}">${button}</button>` : ''}</li>`;
   }).join('')}</ul>`;
 }
@@ -344,7 +346,7 @@ document.addEventListener('click', event => {
   else if (d.do === 'check') { page = 'check'; S.check = null; send({ do: 'check' }); }
   else if (d.appJob) { page = 'apps'; send({ do: d.appJob, id: d.id }); render(); }
   else if (d.do) send({ do: d.do });
-  else if (d.install) send({ do: 'install', file: d.install });
+  else if (d.install) send({ do: 'install', file: d.install, iphone: d.iphone ?? null });
   else if (d.askForget) { forgetting = d.askForget; render(); }
   else if (d.forget) { forgetting = null; send({ do: 'forget', id: d.forget }); }
   else if (d.answer) {

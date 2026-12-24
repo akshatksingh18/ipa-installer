@@ -11,8 +11,8 @@ use serde::{Deserialize, Serialize};
 use zip::write::SimpleFileOptions;
 use zip::{ZipArchive, ZipWriter};
 
-use crate::phone;
 use crate::plan::InstalledApp;
+use crate::{iphones, phone};
 
 /// Where iOS keeps what an app saves.
 const FOLDERS: [&str; 2] = ["/Documents", "/Library"];
@@ -32,6 +32,9 @@ pub struct About {
     pub build: String,
     /// Files that were too large, and files and folders the iPhone did not open.
     pub left_out: BTreeSet<String>,
+    /// The fingerprint of the iPhone it comes from. Copies made when there was only one lack it.
+    #[serde(default)]
+    pub iphone: Option<String>,
 }
 
 /// An app's data. The paths start with a slash, as on the iPhone.
@@ -59,6 +62,14 @@ impl Copy {
             );
         }
         text
+    }
+
+    /// Whether it comes from this iPhone. One without a fingerprint is from the main iPhone.
+    pub fn is_from(&self, udid: &str, mark: &str) -> bool {
+        match &self.about.iphone {
+            Some(from) => *from == iphones::fingerprint(udid),
+            None => mark == iphones::MAIN,
+        }
     }
 
     /// Whether the app may have had this file without the copy holding it.
@@ -128,6 +139,7 @@ pub async fn read(phone: &Device, app: &InstalledApp) -> Result<Copy> {
             version: app.version.clone(),
             build: app.build.clone(),
             left_out: BTreeSet::new(),
+            iphone: Some(iphones::fingerprint(&phone.udid)),
         },
         files: BTreeMap::new(),
     };
@@ -190,6 +202,20 @@ mod tests {
         assert!(copy.lacks("/Documents/big"));
         assert!(copy.lacks("/Library/Locked/inside"));
         assert!(!copy.lacks("/Documents/bigger"));
+    }
+
+    #[test]
+    fn a_copy_belongs_to_the_iphone_it_came_from() {
+        let mut copy = Copy::default();
+        // From before there could be a second iPhone.
+        assert!(copy.is_from("1-A", iphones::MAIN));
+        assert!(!copy.is_from("2-B", "0123456789ab"));
+        copy.about.iphone = Some(iphones::fingerprint("1-A"));
+        assert!(copy.is_from("1a", iphones::MAIN));
+        assert!(!copy.is_from("2-B", iphones::MAIN));
+        let old: About =
+            serde_json::from_str(r#"{"version":"1","build":"1","left_out":[]}"#).unwrap();
+        assert_eq!(old.iphone, None);
     }
 
     #[test]

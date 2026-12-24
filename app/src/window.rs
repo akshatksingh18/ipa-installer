@@ -53,20 +53,38 @@ enum PageMessage {
     Retry,
     Look,
     Choose,
-    Install { file: String },
-    SignIn { email: String, password: String },
+    Install {
+        file: String,
+        iphone: Option<String>,
+    },
+    SignIn {
+        email: String,
+        password: String,
+    },
     SignOut,
-    Set { change: Change },
-    Forget { id: String },
-    Copy { id: String },
-    Back { id: String },
-    Restore { id: String },
+    Set {
+        change: Change,
+    },
+    Forget {
+        id: String,
+    },
+    Copy {
+        id: String,
+    },
+    Back {
+        id: String,
+    },
+    Restore {
+        id: String,
+    },
     Check,
     Dismiss,
     Folder,
     Crashes,
     Inbox,
-    Answer { answer: Answer },
+    Answer {
+        answer: Answer,
+    },
     Quit,
 }
 
@@ -185,7 +203,7 @@ impl App {
                         .ok();
                 }
             }
-            Message::Picked(ipa) => self.when_idle(Command::Install(ipa)),
+            Message::Picked(ipa) => self.when_idle(Command::Install(ipa, None)),
             Message::Show => self.show(target),
             Message::RenewAll => self.when_idle(Command::RenewAll),
             Message::Retry => self.when_idle(Command::Retry),
@@ -201,12 +219,12 @@ impl App {
             PageMessage::Retry => self.when_idle(Command::Retry),
             PageMessage::Look => self.when_idle(Command::Look),
             PageMessage::Choose => self.choose(),
-            PageMessage::Install { file } => {
+            PageMessage::Install { file, iphone } => {
                 let listed = |s: &State| s.files.iter().any(|f| f.file == file);
                 if let Some(dir) = inbox::folder()
                     && self.state.as_deref().is_some_and(listed)
                 {
-                    self.when_idle(Command::Install(dir.join(file)));
+                    self.when_idle(Command::Install(dir.join(file), iphone));
                 }
             }
             PageMessage::SignIn { email, password } => {

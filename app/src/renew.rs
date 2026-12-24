@@ -7,6 +7,7 @@ use std::ops::Range;
 use serde::{Deserialize, Serialize};
 
 use crate::github::Last;
+use crate::iphones::{self, Iphone};
 
 pub const HOUR: i64 = 60 * 60;
 pub const DAY: i64 = 24 * HOUR;
@@ -20,7 +21,10 @@ const HISTORY: usize = 60;
 /// An app this tool keeps renewed.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct App {
-    /// The ID inside the IPA, before signing. Also names the saved IPA.
+    /// The mark of its iPhone. Empty for the main one.
+    #[serde(default)]
+    pub iphone: String,
+    /// The ID inside the IPA, before signing. The same on every iPhone.
     pub source_id: String,
     /// The ID on the iPhone.
     pub id: String,
@@ -28,6 +32,13 @@ pub struct App {
     pub version: String,
     pub build: String,
     pub expires: i64,
+}
+
+impl App {
+    /// Names this app on this iPhone. Also names its saved files.
+    pub fn key(&self) -> String {
+        iphones::key(&self.iphone, &self.source_id)
+    }
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Default)]
@@ -78,7 +89,7 @@ pub struct Settings {
     pub hours: Hours,
     pub alerts: Alerts,
     pub tray: bool,
-    /// Source IDs of apps whose newer versions are only announced, not installed.
+    /// Keys of apps whose newer versions are only announced, not installed.
     pub ask_first: Vec<String>,
     /// The GitHub repository (`owner/name`) that builds each app, by source ID.
     pub builds: BTreeMap<String, String>,
@@ -110,30 +121,37 @@ pub struct Past {
 #[serde(default)]
 pub struct Memory {
     pub apps: Vec<App>,
+    /// The iPhones that were used, the main one first.
+    pub iphones: Vec<Iphone>,
     pub settings: Settings,
+    /// When a missing sign-in was last alerted, which concerns every iPhone.
     pub last_alert: Option<i64>,
-    /// When the person last said an app was backed up, by source ID.
+    /// When another problem was last alerted, by the iPhone's mark.
+    pub alerts: BTreeMap<String, i64>,
+    /// When the person last said an app was backed up, by key.
     pub backups: BTreeMap<String, i64>,
     /// The last build taken from GitHub, by source ID.
     pub fetched: BTreeMap<String, Last>,
     /// Newest last.
     pub history: Vec<Past>,
-    /// The version before the one on the iPhone, whose IPA is kept, by source ID.
+    /// The version before the one on the iPhone, whose IPA is kept, by key.
     pub previous: BTreeMap<String, String>,
-    /// The build a person went back from, by source ID. Only later ones install by themselves.
+    /// The build a person went back from, by key. Only later ones install by themselves.
     pub held: BTreeMap<String, String>,
-    /// The build that was last announced, by source ID.
+    /// The build that was last announced, by key.
     pub announced: BTreeMap<String, String>,
-    /// When an app's data was last copied to this PC, by source ID.
+    /// When an app's data was last copied to this PC, by key.
     pub copies: BTreeMap<String, i64>,
 }
 
 impl Memory {
     /// Adds the app, or replaces what was known about it.
     pub fn keep(&mut self, app: App) {
-        self.apps.retain(|a| a.id != app.id);
+        self.apps
+            .retain(|a| (&a.iphone, &a.id) != (&app.iphone, &app.id));
         self.apps.push(app);
-        self.apps.sort_by_key(|a| a.name.to_lowercase());
+        self.apps
+            .sort_by_key(|a| (a.name.to_lowercase(), a.iphone.clone()));
     }
 
     /// Adds to the history. A failure that repeats within a day counts once.
@@ -145,6 +163,28 @@ impl Memory {
         self.history.push(Past { at, ok, text });
         let extra = self.history.len().saturating_sub(HISTORY);
         self.history.drain(..extra);
+    }
+
+    /// Whether to show an alert now, which then counts as shown. A missing sign-in is alerted once
+    /// for all iPhones, anything else for each.
+    pub fn should_alert(
+        &mut self,
+        mark: &str,
+        trouble: Trouble,
+        soonest: Option<i64>,
+        now: i64,
+    ) -> bool {
+        let last = match trouble {
+            Trouble::SignIn => self.last_alert,
+            _ => self.alerts.get(mark).copied(),
+        };
+        let alert = should_alert(trouble, soonest, last, now);
+        if alert && trouble == Trouble::SignIn {
+            self.last_alert = Some(now);
+        } else if alert {
+            self.alerts.insert(mark.into(), now);
+        }
+        alert
     }
 
     pub fn soonest(&self) -> Option<i64> {
@@ -240,6 +280,7 @@ mod tests {
 
     fn app(name: &str, left: i64) -> App {
         App {
+            iphone: String::new(),
             source_id: format!("com.example.{name}"),
             id: format!("com.example.{name}.TEAM123456"),
             name: name.into(),
@@ -336,6 +377,18 @@ mod tests {
         assert!(!alert(Trouble::SignIn, 3 * DAY, Some(NOW - HOUR)));
         assert!(alert(Trouble::Phone, DAY, Some(NOW - 20 * HOUR)));
         assert!(!should_alert(Trouble::SignIn, None, None, NOW));
+    }
+
+    #[test]
+    fn one_iphones_alert_does_not_silence_the_other() {
+        let mut m = Memory::default();
+        let soon = Some(NOW + DAY);
+        assert!(m.should_alert("", Trouble::Phone, soon, NOW));
+        assert!(!m.should_alert("", Trouble::Phone, soon, NOW + HOUR));
+        assert!(m.should_alert("spare", Trouble::Phone, soon, NOW + HOUR));
+        // Signing in fixes both, so one alert is enough.
+        assert!(m.should_alert("", Trouble::SignIn, soon, NOW));
+        assert!(!m.should_alert("spare", Trouble::SignIn, soon, NOW));
     }
 
     #[test]

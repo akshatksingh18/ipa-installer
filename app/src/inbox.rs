@@ -109,7 +109,7 @@ fn is_main_plist(name: &str) -> bool {
     name.starts_with("Payload/") && name.ends_with("/Info.plist") && name.matches('/').count() == 2
 }
 
-/// Builds a person went back from, by source ID.
+/// Builds a person went back from, by the app's key.
 pub type Held = BTreeMap<String, String>;
 
 /// The newest version of each app that is ahead of the one on the iPhone and of a held one.
@@ -119,43 +119,57 @@ pub fn updates(apps: &[App], ipas: &[Ipa], held: &Held) -> Vec<(App, Ipa)> {
             let newest = ipas
                 .iter()
                 .filter(|ipa| ipa.source_id == app.source_id && is_newer(&app.build, &ipa.build))
-                .filter(|ipa| !is_held(ipa, held))
+                .filter(|ipa| !is_held(app, ipa, held))
                 .reduce(|a, b| if is_newer(&a.build, &b.build) { b } else { a })?;
             Some((app.clone(), newest.clone()))
         })
         .collect()
 }
 
-fn is_held(ipa: &Ipa, held: &Held) -> bool {
-    held.get(&ipa.source_id)
+fn is_held(app: &App, ipa: &Ipa, held: &Held) -> bool {
+    held.get(&app.key())
         .is_some_and(|build| !is_newer(build, &ipa.build))
 }
 
-/// Every file with its app and what happens to it. `failure` says why an update did not install,
+/// Every file with its app and what happens to it, once for each iPhone that has the app. `failure` says why an update did not install,
 /// and `waits` whether an app is left alone until the night.
 pub fn list(
     apps: &[App],
     ask_first: &[String],
     held: &Held,
     found: &Found,
-    failure: impl Fn(&Ipa) -> Option<String>,
+    failure: impl Fn(&App, &Ipa) -> Option<String>,
     waits: impl Fn(&App) -> bool,
 ) -> Vec<File> {
     let next = updates(apps, &found.ipas, held);
     let mut files: Vec<File> = found
         .ipas
         .iter()
-        .map(|ipa| {
-            let app = apps.iter().find(|app| app.source_id == ipa.source_id);
+        .flat_map(|ipa| {
+            let mut on: Vec<Option<&App>> = apps
+                .iter()
+                .filter(|app| app.source_id == ipa.source_id)
+                .map(Some)
+                .collect();
+            if on.is_empty() {
+                on.push(None);
+            }
+            on.into_iter().map(move |app| (ipa, app))
+        })
+        .map(|(ipa, app)| {
             let mut note = None;
             let status = match app {
                 None => FileStatus::New,
                 Some(app) if app.build == ipa.build => FileStatus::Installed,
-                Some(app) if next.iter().any(|(_, first)| first.path == ipa.path) => {
-                    if ask_first.contains(&app.source_id) {
+                Some(app)
+                    if next
+                        .iter()
+                        .any(|(a, first)| a.iphone == app.iphone && first.path == ipa.path) =>
+                {
+                    if ask_first.contains(&app.key()) {
                         FileStatus::Ask
                     } else {
-                        note = failure(ipa);
+                        note = failure(app, ipa);
                         match note {
                             Some(_) => FileStatus::Failed,
                             None if waits(app) => FileStatus::Night,
@@ -164,7 +178,7 @@ pub fn list(
                     }
                 }
                 Some(app) if is_newer(&app.build, &ipa.build) => {
-                    if is_held(ipa, held) {
+                    if is_held(app, ipa, held) {
                         FileStatus::Held
                     } else {
                         FileStatus::Spare
@@ -175,6 +189,7 @@ pub fn list(
             };
             File {
                 file: file_name(&ipa.path),
+                iphone: app.map(|app| app.iphone.clone()),
                 app: app.map(|app| app.name.clone()).or(ipa.name.clone()),
                 version: ipa.version.clone(),
                 status,
@@ -183,6 +198,7 @@ pub fn list(
         })
         .chain(found.unreadable.iter().map(|path| File {
             file: file_name(path),
+            iphone: None,
             app: None,
             version: String::new(),
             status: FileStatus::Unreadable,
@@ -242,6 +258,7 @@ mod tests {
 
     fn app(source_id: &str, build: &str) -> App {
         App {
+            iphone: String::new(),
             source_id: source_id.into(),
             id: format!("{source_id}.TEAM123456"),
             name: "App".into(),
@@ -269,10 +286,53 @@ mod tests {
             ipas: ipas.clone(),
             unreadable: Vec::new(),
         };
-        let files = list(&apps, &[], &held, &found, |_| None, |_| false);
+        let files = list(&apps, &[], &held, &found, |_, _| None, |_| false);
         assert_eq!(files[1].status, FileStatus::Held);
         ipas.push(ipa("a", "11"));
         assert_eq!(updates(&apps, &ipas, &held)[0].1.build, "11");
+    }
+
+    #[test]
+    fn each_iphone_gets_its_own_answer_for_a_file() {
+        let spare = App {
+            iphone: "spare".into(),
+            ..app("a", "11")
+        };
+        let apps = [app("a", "9"), spare.clone()];
+        let ipas = vec![ipa("a", "10"), ipa("a", "11")];
+        let next = updates(&apps, &ipas, &Held::new());
+        assert_eq!(next.len(), 1);
+        assert_eq!((next[0].0.iphone.as_str(), &*next[0].1.build), ("", "11"));
+
+        // Going back on the spare holds nothing up on the main iPhone.
+        let apps = [
+            app("a", "9"),
+            App {
+                build: "9".into(),
+                ..spare
+            },
+        ];
+        let held = Held::from([(apps[1].key(), "11".into())]);
+        let next = updates(&apps, &ipas, &held);
+        assert_eq!(next.len(), 1);
+        assert!(next[0].0.iphone.is_empty());
+
+        let found = Found {
+            ipas,
+            unreadable: Vec::new(),
+        };
+        let ask_first = [apps[0].key()];
+        let files = list(&apps, &ask_first, &held, &found, |_, _| None, |_| false);
+        let of = |mark: &str, file: &str| {
+            let one = files
+                .iter()
+                .find(|f| f.iphone.as_deref() == Some(mark) && f.file == file);
+            one.unwrap().status
+        };
+        assert_eq!(files.len(), 4);
+        assert_eq!(of("", "a-11.ipa"), FileStatus::Ask);
+        assert_eq!(of("spare", "a-11.ipa"), FileStatus::Held);
+        assert_eq!(of("spare", "a-10.ipa"), FileStatus::Held);
     }
 
     #[test]
@@ -303,7 +363,8 @@ mod tests {
             app("fails", "1"),
             app("sleeps", "1"),
         ];
-        let failure = |ipa: &Ipa| (ipa.source_id == "fails").then(|| "Apple said no".into());
+        let failure =
+            |_: &App, ipa: &Ipa| (ipa.source_id == "fails").then(|| "Apple said no".into());
         let files = list(
             &apps,
             &["asks".into()],
