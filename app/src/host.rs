@@ -23,11 +23,21 @@ pub enum Step {
 /// What is about to happen, shown before anything reaches the iPhone.
 #[derive(Serialize, Debug, Clone, PartialEq)]
 pub struct Review {
+    /// The iPhone it goes on, when several are known.
+    pub iphone: Option<String>,
     pub name: String,
     pub new: String,
     /// The version on the iPhone now, for an update.
     pub now: Option<String>,
     pub warnings: Vec<String>,
+}
+
+/// An iPhone that an app can go on.
+#[derive(Serialize, Debug, Clone, PartialEq)]
+pub struct Place {
+    pub name: String,
+    pub text: String,
+    pub button: &'static str,
 }
 
 pub trait Host {
@@ -37,6 +47,18 @@ pub trait Host {
     fn review(&self, review: &Review) -> Result<bool>;
     fn confirm(&self, question: &str, default: bool) -> Result<bool>;
     fn choose(&self, question: &str, items: &[String]) -> Result<usize>;
+    /// Asks where an app goes, or which iPhone is meant when there is no app.
+    fn place(&self, app: Option<&str>, places: &[Place]) -> Result<usize> {
+        let question = match app {
+            Some(app) => format!("Where should {app} go?"),
+            None => "Which iPhone?".into(),
+        };
+        let items: Vec<String> = places
+            .iter()
+            .map(|place| format!("{}: {}", place.name, place.text))
+            .collect();
+        self.choose(&question, &items)
+    }
     fn credentials(&self) -> Result<(String, String)>;
     fn code(&self, request: &TwoFactorRequest) -> Result<TwoFactorAction>;
 }
@@ -69,6 +91,9 @@ impl Host for Terminal {
 
     fn review(&self, review: &Review) -> Result<bool> {
         println!("\nPlan");
+        if let Some(iphone) = &review.iphone {
+            println!("  On {iphone}:");
+        }
         match &review.now {
             Some(now) => println!(
                 "  Update {} from {now} to {}. iOS keeps its data on an update.",

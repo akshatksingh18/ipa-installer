@@ -16,7 +16,7 @@ use tokio::runtime::Runtime;
 
 use crate::copy::Copy;
 use crate::github::{self, Download, Last};
-use crate::host::{Host, Review, SharedHost, Step};
+use crate::host::{Host, Place, Review, SharedHost, Step};
 use crate::inbox::{self, Inbox, Ipa};
 use crate::install::{self, Mode, Stop};
 use crate::iphones::MAIN;
@@ -292,7 +292,7 @@ impl Worker {
         let result = self
             .store
             .lock()
-            .and_then(|_lock| self.job(install::pick_phone(&self.store, self.host.as_ref())));
+            .and_then(|_lock| self.job(install::pick_phone(&self.store, self.host.as_ref(), None)));
         if let Err(error) = result {
             self.report(&error);
         }
@@ -857,7 +857,7 @@ impl Worker {
         let mark = mark.map_or_else(
             || {
                 let _lock = self.store.lock()?;
-                self.job(install::pick_phone(&self.store, host.as_ref()))
+                self.job(install::pick_phone(&self.store, host.as_ref(), Some(&ipa)))
             },
             Ok,
         );
@@ -1550,6 +1550,17 @@ impl Host for WindowHost {
     fn confirm(&self, question: &str, _: bool) -> Result<bool> {
         let question = question.to_string();
         Ok(self.ask(Ask::Confirm { question })? == Answer::Yes)
+    }
+
+    fn place(&self, app: Option<&str>, places: &[Place]) -> Result<usize> {
+        let ask = Ask::Place {
+            app: app.map(String::from),
+            places: places.to_vec(),
+        };
+        match self.ask(ask)? {
+            Answer::Pick(index) if index < places.len() => Ok(index),
+            _ => bail!("Nothing was installed"),
+        }
     }
 
     fn choose(&self, question: &str, items: &[String]) -> Result<usize> {

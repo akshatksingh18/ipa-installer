@@ -6,6 +6,8 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 
 use crate::github;
+use crate::host::Place;
+use crate::inbox::Ipa;
 use crate::plan::InstalledApp;
 use crate::renew::{App, Memory};
 
@@ -123,6 +125,48 @@ impl Memory {
         found.map_or("none", |(_, how)| how)
     }
 
+    /// The iPhones to choose from, by ID: those that are there, then the known ones that are away. An
+    /// iPhone that is away must be shown, or the app would go on the other one without a word.
+    /// `there` holds ID, name and whether it is on a cable. Without an app only those there count.
+    pub fn places(
+        &self,
+        ipa: Option<&Ipa>,
+        there: &[(String, String, bool)],
+    ) -> Vec<(String, Place)> {
+        let place = |mark: Option<&str>, name: String, how: &str| {
+            let app = ipa.and_then(|ipa| self.on(mark?).find(|app| app.source_id == ipa.source_id));
+            let (what, button) = match (ipa, app) {
+                (None, _) => (String::new(), "Use this one"),
+                (_, Some(app)) => (
+                    format!(" Has {} (build {}).", app.version, app.build),
+                    "Update here",
+                ),
+                (_, None) => (" Not installed from here yet.".into(), "Install here"),
+            };
+            let text = format!("{how}.{what}");
+            Place { name, text, button }
+        };
+        let mut places: Vec<(String, Place)> = there
+            .iter()
+            .map(|(udid, name, cable)| {
+                let mark = self.mark_of(udid);
+                let name = mark.map_or(name.clone(), |mark| self.iphone_name(mark));
+                let how = if *cable { "On cable" } else { "On Wi-Fi" };
+                (udid.clone(), place(mark, name, how))
+            })
+            .collect();
+        if ipa.is_some() {
+            for known in &self.iphones {
+                if there.iter().all(|(udid, ..)| !same(udid, &known.udid)) {
+                    let name = self.iphone_name(&known.mark);
+                    let how = "Not found now. Unlock it if you pick it";
+                    places.push((known.udid.clone(), place(Some(&known.mark), name, how)));
+                }
+            }
+        }
+        places
+    }
+
     /// What to call an iPhone. Two with the same name are told apart.
     pub fn iphone_name(&self, mark: &str) -> String {
         let name = |p: &Iphone| match p.name.as_str() {
@@ -181,6 +225,34 @@ mod tests {
             build: build.into(),
             expires,
         }
+    }
+
+    #[test]
+    fn an_iphone_that_is_away_is_still_offered() {
+        let ipa = Ipa {
+            path: "a.ipa".into(),
+            source_id: "a".into(),
+            name: None,
+            version: "2.0".into(),
+            build: "9".into(),
+        };
+        let mut memory = Memory::default();
+        memory.meet(FIRST, "My iPhone", true);
+        memory.apps.push(app(MAIN, "8", 0));
+        let main = (FIRST.to_string(), "My iPhone".to_string(), false);
+        let spare = (SPARE.to_string(), "Spare".to_string(), true);
+
+        // Alone there and alone known: nothing to ask.
+        assert_eq!(memory.places(Some(&ipa), &[main]).len(), 1);
+
+        // Only a new spare is there.
+        let places = memory.places(Some(&ipa), std::slice::from_ref(&spare));
+        assert_eq!(places.len(), 2);
+        assert_eq!((&*places[0].0, places[0].1.button), (SPARE, "Install here"));
+        assert_eq!((&*places[1].0, places[1].1.button), (FIRST, "Update here"));
+        assert!(places[1].1.text.starts_with("Not found now"));
+
+        assert_eq!(memory.places(None, &[spare]).len(), 1);
     }
 
     fn installed(id: &str) -> InstalledApp {

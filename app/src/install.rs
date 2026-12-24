@@ -10,7 +10,7 @@ use plume_core::MachO;
 use plume_utils::{Bundle, Device, Package, PlistInfoTrait, Signer, SignerMode, SignerOptions};
 
 use crate::host::{Host, Review, SharedHost, Step, Unattended};
-use crate::iphones::MAIN;
+use crate::iphones::{MAIN, same};
 use crate::plan::{InstalledApp, Outcome};
 use crate::renew::{App, HOUR, Trouble};
 use crate::store::Store;
@@ -106,7 +106,10 @@ pub async fn install(
             bail!("Stopped before changing anything: {reason}");
         }
     }
-    if !host.review(&review(&package, &outcome, &apps))? {
+    let memory = store.memory()?;
+    let mut plan = review(&package, &outcome, &apps);
+    plan.iphone = (memory.iphones.len() > 1).then(|| memory.iphone_name(mark));
+    if !host.review(&plan)? {
         host.say("Nothing was changed.");
         return Ok(None);
     }
@@ -286,20 +289,22 @@ pub async fn find_phone(
     host: &dyn Host,
     mark: &str,
 ) -> Result<(Device, Vec<InstalledApp>)> {
-    let (phone, apps, _) = find(store, host, Some(mark)).await?;
+    let (phone, apps, _) = find(store, host, Some(mark), None).await?;
     Ok((phone, apps))
 }
 
-/// Lets the person pick when several iPhones are there, and gives the mark of the one to use. One
+/// Lets the person pick when several iPhones are there or an app could go on another one, and gives the mark of the one to use. One
 /// that is new here is remembered.
-pub async fn pick_phone(store: &Store, host: &dyn Host) -> Result<String> {
-    Ok(find(store, host, None).await?.2)
+pub async fn pick_phone(store: &Store, host: &dyn Host, ipa: Option<&Path>) -> Result<String> {
+    let ipa = ipa.and_then(inbox::read);
+    Ok(find(store, host, None, ipa.as_ref()).await?.2)
 }
 
 async fn find(
     store: &Store,
     host: &dyn Host,
     wanted: Option<&str>,
+    ipa: Option<&Ipa>,
 ) -> Result<(Device, Vec<InstalledApp>, String)> {
     let start = Instant::now();
     let mut told = false;
@@ -314,23 +319,28 @@ async fn find(
         if let Some(mark) = wanted {
             phones.retain(|phone| memory.may_be(&phone.udid, mark));
         }
-        if wanted.is_none() && phones.len() > 1 {
-            let names: Vec<String> = phones
+        if wanted.is_none() && picked.is_none() && !phones.is_empty() {
+            let there: Vec<_> = phones
                 .iter()
-                .map(|p| {
-                    let cable = phone::is_on_cable(p);
-                    format!("{} ({})", p.name, if cable { "cable" } else { "Wi-Fi" })
-                })
+                .map(|p| (p.udid.clone(), p.name.clone(), phone::is_on_cable(p)))
                 .collect();
-            let phone = phones.swap_remove(host.choose("Which iPhone?", &names)?);
-            picked = Some(phone.udid.clone());
-            phones = vec![phone];
+            let (udids, places): (Vec<_>, Vec<_>) = memory.places(ipa, &there).into_iter().unzip();
+            if places.len() > 1 {
+                let app = ipa.map(|ipa| {
+                    let name = ipa.name.as_deref().unwrap_or("this app");
+                    format!("{name} {}", ipa.version)
+                });
+                let index = host.place(app.as_deref(), &places)?;
+                phones.retain(|phone| same(&phone.udid, &udids[index]));
+                picked = Some(udids[index].clone());
+            }
         }
 
         // Only an iPhone on Wi-Fi is worth waiting for: a cable does not drop.
         let mut wait = phones.is_empty();
-        let mut problem = match wanted {
-            Some(mark) if memory.marks().len() > 1 => format!(
+        let mark = wanted.or(picked.as_deref().and_then(|udid| memory.mark_of(udid)));
+        let mut problem = match mark {
+            Some(mark) if memory.iphones.len() > 1 => format!(
                 "{} was not found. Unlock it on this Wi-Fi, or plug it in",
                 memory.iphone_name(mark)
             ),
@@ -465,6 +475,7 @@ fn review(package: &Staged, outcome: &Outcome, apps: &[InstalledApp]) -> Review 
         }
     }
     Review {
+        iphone: None,
         name: package.name.clone(),
         new: format!("{} (build {})", package.version, package.build),
         now,

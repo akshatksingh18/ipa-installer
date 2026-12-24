@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::host::{Review, Step};
+use crate::host::{Place, Review, Step};
 use crate::renew::{Alerts, App, Hours, Past, Settings, Trouble, When};
 
 /// Everything the window draws. Sent whole after each change.
@@ -145,6 +145,11 @@ pub enum Ask {
     Restore {
         name: String,
         copies: Vec<Saved>,
+    },
+    /// Where an app goes, or which iPhone is meant.
+    Place {
+        app: Option<String>,
+        places: Vec<Place>,
     },
     Choose {
         question: String,

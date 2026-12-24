@@ -461,6 +461,12 @@ fn tray_text(state: &State, now: i64) -> String {
         return "Sign in to Apple to renew".into();
     }
     if state.problem.is_some() {
+        // With several iPhones, only the one with the problem runs out.
+        let stuck = state.apps.iter().filter(|app| {
+            let own = state.iphones.iter().find(|p| p.mark == app.iphone);
+            own.is_none_or(|p| p.problem.is_some())
+        });
+        let soonest = stuck.map(|app| app.expires).min().unwrap_or(soonest);
         return format!("Not renewed yet: {}", renew::left_text(soonest, now));
     }
     match renew::days_left(soonest - state.lead_days * DAY, now) {

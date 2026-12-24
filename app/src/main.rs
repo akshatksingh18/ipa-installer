@@ -70,7 +70,7 @@ async fn run(args: &[&str]) -> Result<()> {
         ["track", ipa] => {
             let store = Store::open()?;
             let _lock = store.lock()?;
-            let mark = install::pick_phone(&store, host.as_ref()).await?;
+            let mark = install::pick_phone(&store, host.as_ref(), Some(Path::new(ipa))).await?;
             let app = install::track(&store, host.as_ref(), Path::new(ipa), &mark).await?;
             println!("  {} will be kept renewed.", app.name);
             Ok(())
@@ -102,7 +102,7 @@ async fn run(args: &[&str]) -> Result<()> {
 async fn install(host: &SharedHost, ipa: &Path, mode: Mode) -> Result<()> {
     let store = Store::open()?;
     let _lock = store.lock()?;
-    let mark = install::pick_phone(&store, host.as_ref()).await?;
+    let mark = install::pick_phone(&store, host.as_ref(), Some(ipa)).await?;
     let done = install::install(&store, host, ipa, &mark, mode).await?;
     if done.is_some() {
         println!("\nDone.");

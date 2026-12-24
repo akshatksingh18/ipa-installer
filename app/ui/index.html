@@ -98,6 +98,15 @@ button:disabled, button:disabled:hover { background: var(--soft); color: var(--q
 .files li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 15rem) 6rem; gap: .25rem 1.25rem; align-items: center; min-height: 4rem; padding-block: .5rem; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
 .files button { justify-self: end; } .files .off { color: var(--quiet); }
 @media (max-width: 44rem) { .files li { grid-template-columns: minmax(0, 1fr); } .files button { justify-self: start; } }
+/* Several iPhones */
+.group { display: grid; gap: .75rem; }
+.phone-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: .25rem 1rem; }
+.group-title { padding: 1.5rem 0 .75rem; }
+.bar > span { text-align: right; overflow-wrap: anywhere; }
+.choices { list-style: none; width: 100%; } .choices li { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .5rem 1rem; padding-block: .9rem; border-top: 1px solid var(--line); }
+.choices li > div { flex: 1 1 16rem; min-width: 0; }
+.files .what { grid-column: 1; align-self: start; } .files .on { grid-column: 2; } .files .on + button { grid-column: 3; }
+@media (max-width: 44rem) { .files .what, .files .on, .files .on + button { grid-column: 1; grid-row: auto !important; } }
 /* Settings: a repository name is longer than a choice */
 .set input { width: 18rem; }
 body.drop .app { outline: 3px solid var(--accent); outline-offset: -3px; }
@@ -135,16 +144,23 @@ const midnight = seconds => new Date(seconds * 1000).setHours(0, 0, 0, 0);
 const dayIndex = (seconds, from) => Math.round((midnight(seconds) - from) / DAY / 1000);
 const daysLeft = expires => expires <= now() ? 0 : Math.ceil((expires - now()) / DAY);
 // A locked iPhone leaves the Wi-Fi for minutes at a time, so say when it was last there.
-const quiet = () => {
-  const minutes = Math.max(0, Math.floor((Date.now() / 1000 - S.seen) / 60));
-  if (!S.seen) return 'Looking for iPhone';
-  return minutes < 1 ? 'iPhone asleep, seen just now' : minutes < 60 ? `iPhone asleep, seen ${minutes} min ago` : 'iPhone not found';
+const quiet = seen => {
+  const minutes = Math.max(0, Math.floor((now() - seen) / 60));
+  if (!seen) return 'looking for it';
+  return minutes < 1 ? 'asleep, seen just now' : minutes < 60 ? `asleep, seen ${minutes} min ago` : 'not found';
 };
+const link = (how, seen) => ({ cable: 'on cable', wifi: 'on Wi-Fi' }[how] ?? quiet(seen));
+const several = () => S.iphones.length > 1;
+const phoneOf = mark => S.iphones.find(p => p.mark === mark);
+const appsOn = phone => S.apps.filter(a => a.iphone === phone.mark);
+/** An app's name, with its iPhone when there are several. */
+const title = a => several() ? `${a.name} on ${phoneOf(a.iphone)?.name ?? 'iPhone'}` : a.name;
+const capital = text => text[0].toUpperCase() + text.slice(1);
 const leftText = n => n === 0 ? 'Expired' : n === 1 ? '1 day left' : `${n} days left`;
 const weekday = seconds => new Date(seconds * 1000).toLocaleDateString('en-US', { weekday: 'long' });
 const fullDay = seconds => new Date(seconds * 1000).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
 const clock = seconds => new Date(seconds * 1000).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
-const names = apps => apps.length < 2 ? apps.map(a => a.name).join() : apps.slice(0, -1).map(a => a.name).join(', ') + ' and ' + apps.at(-1).name;
+const names = list => list.length < 2 ? list.join() : list.slice(0, -1).join(', ') + ' and ' + list.at(-1);
 const allApps = n => n === 1 ? S.apps[0].name : n === 2 ? 'Both apps' : `All ${n} apps`;
 
 function head(title, text, button, action, tone = '') {
@@ -155,30 +171,42 @@ function head(title, text, button, action, tone = '') {
 const night = () => S.settings.hours === 'night' && !(new Date().getHours() >= 1 && new Date().getHours() < 6);
 
 function status() {
-  const soonest = Math.min(...S.apps.map(a => a.expires)), dead = S.apps.filter(a => daysLeft(a.expires) === 0);
-  const until = dead.length ? '' : ` Your ${S.apps.length === 1 ? 'app still works' : 'apps still work'} until ${weekday(soonest)}.`;
+  const signin = !S.account || S.problem?.kind === 'signin';
+  const lost = several() && !signin ? S.iphones.filter(p => p.problem) : [], fine = S.iphones.filter(p => !lost.includes(p));
+  // A problem on one iPhone is only about its own apps.
+  const about = lost.length ? lost.flatMap(appsOn) : S.apps;
+  const soonest = Math.min(...about.map(a => a.expires)), dead = about.filter(a => daysLeft(a.expires) === 0);
+  const whose = lost.length === 1 ? 'Its' : lost.length ? 'Their' : 'Your';
+  const until = (dead.length ? '' : ` ${whose} ${about.length === 1 ? 'app still works' : 'apps still work'} until ${weekday(soonest)}.`)
+    + (lost.length && fine.length ? ` ${names(fine.map(p => p.name))} ${fine.length === 1 ? 'is' : 'are'} fine.` : '');
   const tone = dead.length ? 'bad' : 'warn';
-  if (!S.account || S.problem?.kind === 'signin') return head('Apple needs you to sign in', `Renewal is paused until you do.${until}`, 'Sign in', 'page-signin', tone);
-  if (S.problem?.kind === 'phone') return head('Your iPhone can’t be found', `It keeps trying by itself. Unlock it on this Wi-Fi, or plug it in.${until}`, 'Try now', 'retry', tone);
-  if (S.problem) return head('Renewal isn’t working yet', `${S.problem.text}. It will try again by itself.${until}`.replace('..', '.'), 'Try now', 'retry', tone);
-  if (dead.length) return head(`${names(dead)} ${dead.length === 1 ? 'has' : 'have'} expired`, 'Renew to open again. Don’t delete it: its data is still on your iPhone.', 'Renew now', 'renew', 'bad');
+  if (signin) return head('Apple needs you to sign in', `Renewal is paused until you do.${until}`, 'Sign in', 'page-signin', tone);
+  if (S.problem?.kind === 'phone') return head(`${lost.length ? names(lost.filter(p => p.problem.kind === 'phone').map(p => p.name)) : 'Your iPhone'} can’t be found`, `It keeps trying by itself. Unlock it on this Wi-Fi, or plug it in.${until}`, 'Try now', 'retry', tone);
+  if (S.problem) return head(`Renewal isn’t working yet${lost.length ? ` on ${lost[0].name}` : ''}`, `${S.problem.text}. It will try again by itself.${until}`.replace('..', '.'), 'Try now', 'retry', tone);
+  if (dead.length) return head(`${names(dead.map(title))} ${dead.length === 1 ? 'has' : 'have'} expired`, 'Renew to open again. Don’t delete it: its data is still on your iPhone.', 'Renew now', 'renew', 'bad');
   const next = soonest - S.lead_days * DAY;
   const when = next <= now() ? (night() && soonest - now() > 2 * DAY ? 'Renewing tonight.' : 'Renewing shortly.') : `Next renewal: ${fullDay(next)}.`;
   return head(`${allApps(S.apps.length)} ${S.apps.length === 1 ? 'is' : 'are'} up to date`, `${when} Nothing for you to do.`);
 }
 
+/** One calendar, or one for each iPhone with the days only above the first. */
 function calendar() {
+  const parts = several() ? S.iphones.map((p, i) => `<section class="group"><div class="phone-head"><h3>${esc(p.name)}</h3><span class="small ${p.problem?.kind === 'phone' ? 't-warn' : 'quiet'}">${capital(link(p.how, p.seen))}</span></div>${rows(appsOn(p), i === 0, p.problem)}</section>`).join('') : rows(S.apps, true, S.problem);
+  return `${parts}<p class="key"><span><b></b>App works</span><span><b class="m"></b>Renews by itself</span></p>`;
+}
+
+function rows(apps, dated, problem) {
   const start = new Date(); start.setHours(0, 0, 0, 0); start.setDate(start.getDate() - 1);
   const days = Array.from({ length: 9 }, (_, i) => { const d = new Date(start); d.setDate(d.getDate() + i); return d; });
-  const titles = days.map((d, i) => `<span class="day ${i === 1 ? 'today' : ''}">${d.toLocaleDateString('en-US', { weekday: 'short' })}<br>${d.getDate()}</span>`).join('');
-  const rows = S.apps.map(a => {
+  const titles = !dated ? '' : '<span class="corner"></span>' + days.map((d, i) => `<span class="day ${i === 1 ? 'today' : ''}">${d.toLocaleDateString('en-US', { weekday: 'short' })}<br>${d.getDate()}</span>`).join('');
+  const lines = apps.map(a => {
     const n = daysLeft(a.expires), tone = n === 0 ? 'bad' : n < 3 ? 'warn' : '';
     const end = Math.min(9, dayIndex(a.expires, start) + 1), renew = dayIndex(a.expires - S.lead_days * DAY, start);
-    const mark = !S.problem && S.account && renew > 0 && renew < 9 ? `<span class="mark" style="grid-column:${renew + 1}">Renew</span>` : '';
+    const mark = !problem && S.account && renew > 0 && renew < 9 ? `<span class="mark" style="grid-column:${renew + 1}">Renew</span>` : '';
     return `<div class="name">${esc(a.name)}<br><span class="small ${tone ? `t-${tone}` : 'quiet'}">${leftText(n)}</span></div>
       <div class="track">${end > 0 ? `<span class="span ${tone}" style="grid-column:1 / ${end + 1}"></span>` : ''}${mark}</div>`;
   }).join('');
-  return `<div><div class="cal"><span class="corner"></span>${titles}${rows}</div><p class="key" style="margin-top:.9rem"><span><b></b>App works</span><span><b class="m"></b>Renews by itself</span></p></div>`;
+  return `<div class="cal">${titles}${lines}</div>`;
 }
 
 const STEPS = [['phone', 'Find the iPhone (unlock it if this waits)'], ['apple', 'Check with Apple'], ['sign', 'Sign the app'], ['send', 'Send to iPhone'], ['confirm', 'Confirm on iPhone']];
@@ -202,7 +230,7 @@ function ask() {
   if (a.kind === 'review') {
     const r = a.review;
     return `<h2>${r.now ? 'Update' : 'Install'} ${esc(r.name)}</h2>
-      <dl class="facts">${r.now ? `<dt>On iPhone</dt><dd>${esc(r.now)}</dd>` : ''}<dt>This file</dt><dd>${esc(r.new)}</dd><dt>App data</dt><dd>${r.now ? 'Kept, installed over the same app' : 'New app, starts empty'}</dd></dl>
+      <dl class="facts">${r.iphone ? `<dt>Goes to</dt><dd>${esc(r.iphone)}</dd>` : ''}${r.now ? `<dt>On iPhone</dt><dd>${esc(r.now)}</dd>` : ''}<dt>This file</dt><dd>${esc(r.new)}</dd><dt>App data</dt><dd>${r.now ? 'Kept, installed over the same app' : 'New app, starts empty'}</dd></dl>
       ${r.warnings.length ? `<ul class="warnings">${r.warnings.map(w => `<li>${esc(w)}</li>`).join('')}</ul>` : ''}
       <div class="actions"><button class="${r.warnings.length ? '' : 'primary'}" data-answer="yes">${r.now ? 'Update app' : 'Install app'}</button>${cancel}</div>`;
   }
@@ -216,6 +244,9 @@ function ask() {
     <ul class="steps">${a.copies.map((c, i) => `<li><span>${fullDay(c.at)} at ${clock(c.at)}, version ${esc(c.version)}<br><span class="small quiet">${esc(c.text)}</span></span><button data-answer="pick" data-value="${i}">It’s closed, put this back</button></li>`).join('')}</ul>
     <div class="actions">${cancel}</div>`;
   if (a.kind === 'confirm') return `<h2>One question</h2><p>${esc(a.question)}</p><div class="actions"><button data-answer="yes">Yes</button><button data-answer="no">No</button></div>`;
+  if (a.kind === 'place') return `<h2>${a.app ? `Where should ${esc(a.app)} go?` : 'Which iPhone?'}</h2>
+    <ul class="choices">${a.places.map((p, i) => `<li><div><h3>${esc(p.name)}</h3><p class="small quiet">${esc(p.text)}</p></div><button data-answer="pick" data-value="${i}" aria-label="${p.button}: ${esc(p.name)}">${p.button}</button></li>`).join('')}</ul>
+    <div class="actions">${cancel}</div>`;
   if (a.kind === 'choose') return `<h2>${esc(a.question)}</h2><div class="actions">${a.items.map((item, i) => `<button data-answer="pick" data-value="${i}">${esc(item)}</button>`).join('')}${cancel}</div>`;
   return `<h2>Enter the code</h2><p class="quiet">${a.sms ? 'Apple sent it in a text message.' : 'Your iPhone or another Apple device is showing it.'}</p>
     <form class="stack" data-form="code"><label class="field">6-digit code<input name="code" inputmode="numeric" pattern="[0-9 ]{6,7}" maxlength="7" autocomplete="off" required autofocus></label><div class="actions"><button class="primary">Continue</button>${cancel}</div></form>
@@ -266,10 +297,11 @@ function settings() {
     ${row('Alerts', 'Problems and new versions always alert you.', pick('Alerts', 'alerts', s.alerts, [['needed', 'Only problems'], ['every', 'Problems and renewals']]))}
     ${row('Icon by the clock', 'Renewal runs either way, whenever the PC is awake.', pick('Icon by the clock', 'tray', s.tray, [['true', 'Show'], ['false', 'Hide']]))}
     ${row('Apple ID', S.account ? `${esc(S.account)}, signed in on this PC.` : 'Not signed in.', S.account ? `<button data-do="signout" ${off}>Sign out</button>` : '<button data-do="page-signin">Sign in</button>')}
-    ${S.apps.map(a => row(esc(a.name), forgetting === key(a) ? 'It stays on your iPhone, but stops opening when it expires.' : `Version ${esc(a.version)} (build ${esc(a.build)}). ${s.ask_first.includes(key(a)) ? 'Asks about a backup before each update.' : 'New versions are found in Downloads\\IPAs.'}`, forgetting === key(a) ? `<span class="actions"><button data-forget="${esc(key(a))}">Stop renewing</button><button data-do="keep">Keep</button></span>` : `<span class="actions"><select aria-label="New versions of ${esc(a.name)}" data-key="updates" data-id="${esc(key(a))}"><option value="on">Install new versions</option><option value="off" ${s.ask_first.includes(key(a)) ? 'selected' : ''}>Only tell me</option></select><button data-ask-forget="${esc(key(a))}" ${off}>Stop renewing</button></span>`)
-      + row(`${esc(a.name)} builds from GitHub`, builds(a), `<input aria-label="GitHub repository of ${esc(a.name)}" data-key="builds" data-id="${esc(a.source_id)}" value="${esc(s.builds[a.source_id] ?? '')}" placeholder="owner/name" autocomplete="off" spellcheck="false">`)
-      + row(`${esc(a.name)} data and versions`, kept(a), `<span class="actions"><button data-app-job="copy" data-id="${esc(key(a))}" ${off}>Save data now</button>${S.copies[key(a)] ? `<button data-app-job="restore" data-id="${esc(key(a))}" ${off}>Put data back</button>` : ''}${S.previous[key(a)] ? `<button data-app-job="back" data-id="${esc(key(a))}" ${off}>Go back</button>` : ''}</span>`)).join('')}
-    ${row('Crash reports', 'Copied from your iPhone every few hours, only for the apps here.', '<button data-do="crashes">Open folder</button>')}
+    ${(several() ? S.iphones : [null]).map(p => (p ? `<h2 class="group-title">${esc(p.name)}</h2>` : '') + (p ? appsOn(p) : S.apps).map(a => row(esc(a.name), forgetting === key(a) ? 'It stays on your iPhone, but stops opening when it expires.' : `Version ${esc(a.version)} (build ${esc(a.build)}). ${s.ask_first.includes(key(a)) ? 'Asks about a backup before each update.' : 'New versions are found in Downloads\\IPAs.'}`, forgetting === key(a) ? `<span class="actions"><button data-forget="${esc(key(a))}">Stop renewing</button><button data-do="keep">Keep</button></span>` : `<span class="actions"><select aria-label="New versions of ${esc(title(a))}" data-key="updates" data-id="${esc(key(a))}"><option value="on">Install new versions</option><option value="off" ${s.ask_first.includes(key(a)) ? 'selected' : ''}>Only tell me</option></select><button data-ask-forget="${esc(key(a))}" ${off}>Stop renewing</button></span>`)
+      + (S.apps.find(b => b.source_id === a.source_id) !== a ? '' : row(`${esc(a.name)} builds from GitHub`, builds(a), `<input aria-label="GitHub repository of ${esc(a.name)}" data-key="builds" data-id="${esc(a.source_id)}" value="${esc(s.builds[a.source_id] ?? '')}" placeholder="owner/name" autocomplete="off" spellcheck="false">`))
+      + row(`${esc(a.name)} data and versions`, kept(a), `<span class="actions"><button data-app-job="copy" data-id="${esc(key(a))}" ${off}>Save data now</button>${S.copies[key(a)] ? `<button data-app-job="restore" data-id="${esc(key(a))}" ${off}>Put data back</button>` : ''}${S.previous[key(a)] ? `<button data-app-job="back" data-id="${esc(key(a))}" ${off}>Go back</button>` : ''}</span>`)).join('')).join('')}
+    ${several() ? '<h2 class="group-title">This app</h2>' : ''}
+    ${row('Crash reports', `Copied from your ${several() ? 'iPhones' : 'iPhone'} every few hours, only for the apps here.`, '<button data-do="crashes">Open folder</button>')}
     ${row('Check everything', 'Tests the iPhone, Apple and GitHub. Changes nothing.', `<button data-do="check" ${off}>Check</button>`)}
     ${row('Saved app files', 'The last IPA of each app is kept, because renewing needs it.', '<button data-do="folder">Open folder</button>')}
     ${row('Quit', 'Closing the window keeps renewal running. Quitting stops it until you open the app again.', '<button data-do="quit">Quit</button>')}</div>`;
@@ -285,30 +317,39 @@ const FILE = {
   installed: ['Installed'],
   held: ['Left out', 'You went back from this version', 'Install'],
   spare: ['Skipped', 'Another file here is used instead'],
-  older: ['Skipped', 'Your iPhone has a newer build'],
+  older: ['Skipped', 'This iPhone has a newer build'],
   unclear: ['Skipped', 'Its build number can’t be compared'],
   unreadable: ['Can’t be read', 'It may still be copying'],
 };
 const fileName = f => `${f.app ?? 'Unknown app'} ${f.version}`.trim();
-const waits = () => !S.account ? 'once you sign in to Apple' : S.phone === 'none' ? 'when your iPhone is back' : 'in a moment';
+const waits = f => !S.account ? 'once you sign in to Apple' : (phoneOf(f.iphone)?.how ?? S.phone) === 'none' ? `when ${several() ? phoneOf(f.iphone)?.name : 'your iPhone'} is back` : 'in a moment';
 
 function files() {
-  const first = S.files[0], same = S.files.filter(f => f.status === first?.status), one = same.length === 1;
-  const trouble = S.apps.filter(a => S.github[a.source_id]?.problem).map(a => `<p class="small t-bad">No new ${esc(a.name)} builds from GitHub: ${esc(S.github[a.source_id].problem)}.</p>`).join('');
+  const first = S.files[0], same = S.files.filter(f => f.status === first?.status), count = new Set(same.map(f => f.file)).size, one = count === 1;
+  const trouble = S.apps.filter((a, i) => S.github[a.source_id]?.problem && S.apps.findIndex(b => b.source_id === a.source_id) === i).map(a => `<p class="small t-bad">No new ${esc(a.name)} builds from GitHub: ${esc(S.github[a.source_id].problem)}.</p>`).join('');
   if (!first) return head('No IPA files yet', 'Put one in Downloads\\IPAs and it shows up here with the app it belongs to.') + trouble;
   const title = {
-    failed: () => [one ? `${fileName(first)} didn’t install` : `${same.length} new versions didn’t install`, 'It tries again by itself. The version on your iPhone still works.'],
-    ask: () => [one ? `${fileName(first)} is waiting for you` : `${same.length} new versions are waiting for you`, 'You asked to be told first. Install when you’re ready.'],
-    waiting: () => [one ? `${fileName(first)} is ready` : `${same.length} new versions are ready`, `${one ? 'Installs by itself' : 'They install by themselves'} ${waits()}.`],
-    night: () => [one ? `${fileName(first)} installs tonight` : `${same.length} new versions install tonight`, 'Between 1 and 6 AM. Nothing for you to do.'],
-    new: () => [one ? `${first.app ?? 'One app'} isn’t set up yet` : `${same.length} files aren’t set up yet`, 'Install an app once. After that, new versions install by themselves.'],
+    failed: () => [one ? `${fileName(first)} didn’t install` : `${count} new versions didn’t install`, 'It tries again by itself. The version on your iPhone still works.'],
+    ask: () => [one ? `${fileName(first)} is waiting for you` : `${count} new versions are waiting for you`, 'You asked to be told first. Install when you’re ready.'],
+    waiting: () => [one ? `${fileName(first)} is ready` : `${count} new versions are ready`, `${one ? 'Installs by itself' : 'They install by themselves'} ${waits(first)}.`],
+    night: () => [one ? `${fileName(first)} installs tonight` : `${count} new versions install tonight`, 'Between 1 and 6 AM. Nothing for you to do.'],
+    new: () => [one ? `${first.app ?? 'One app'} isn’t set up yet` : `${count} files aren’t set up yet`, 'Install an app once. After that, new versions install by themselves.'],
   }[first.status]?.() ?? [same.length === S.files.length && first.status === 'installed' ? 'All files are installed' : 'Nothing to install', 'Nothing for you to do.'];
-  return head(...title) + trouble + `<ul class="files">${S.files.map(f => {
-    const [label, text, button, action] = FILE[f.status], note = f.note ?? (f.status === 'waiting' ? `Installs ${waits()}` : text);
-    const off = ['spare', 'older', 'unclear', 'unreadable'].includes(f.status);
-    const does = action ? `data-do="${action}"` : `data-install="${esc(f.file)}" ${f.iphone === null ? '' : `data-iphone="${esc(f.iphone)}"`} class="primary"`;
-    return `<li class="${off ? 'off' : ''}"><div><h3>${esc(fileName(f))}</h3><p class="small quiet">${esc(f.file)}</p></div><div><p class="${f.status === 'failed' ? 't-bad' : ''}">${label}</p>${note ? `<p class="small quiet">${esc(note)}</p>` : ''}</div>${button ? `<button ${does} aria-label="${button} ${esc(fileName(f))}">${button}</button>` : ''}</li>`;
-  }).join('')}</ul>`;
+  const what = f => `<h3>${esc(fileName(f))}</h3><p class="small quiet">${esc(f.file)}</p>`;
+  const off = f => ['spare', 'older', 'unclear', 'unreadable'].includes(f.status);
+  const does = f => {
+    const [label, text, button, action] = FILE[f.status], note = f.note ?? (f.status === 'waiting' ? `Installs ${waits(f)}` : text);
+    const phone = several() && phoneOf(f.iphone)?.name;
+    const job = action ? `data-do="${action}"` : `data-install="${esc(f.file)}" ${f.iphone === null ? '' : `data-iphone="${esc(f.iphone)}"`} class="primary"`;
+    return [`<p class="${f.status === 'failed' ? 't-bad' : ''}">${phone ? `${esc(phone)}: ${label.toLowerCase()}` : label}</p>${note ? `<p class="small quiet">${esc(note)}</p>` : ''}`,
+      button ? `<button ${job} aria-label="${button} ${esc(fileName(f))}${phone ? ` on ${esc(phone)}` : ''}">${button}</button>` : ''];
+  };
+  // One entry for each file, with a line for each iPhone.
+  const entries = [...Map.groupBy(S.files, f => f.file).values()].map(on => `<li class="${on.every(off) ? 'off' : ''}"><div class="what" style="grid-row:1 / span ${on.length}">${what(on[0])}</div>${on.map((f, i) => {
+    const [text, button] = does(f), row = `style="grid-row:${i + 1}"`;
+    return `<div class="on" ${row}>${text}</div>${button.replace('<button', `<button ${row}`)}`;
+  }).join('')}</li>`);
+  return head(...title) + trouble + `<ul class="files">${entries.join('')}</ul>`;
 }
 
 function render(state) {
@@ -316,7 +357,7 @@ function render(state) {
   if (!S) return;
   if (page === 'signin' && S.message?.ok) page = 'apps';
   document.querySelectorAll('[data-page]').forEach(b => b.dataset.page === page ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
-  document.getElementById('phone').textContent = { cable: 'iPhone on cable', wifi: 'iPhone on Wi-Fi' }[S.phone] ?? quiet();
+  document.getElementById('phone').textContent = several() ? S.iphones.map(p => `${p.name} ${link(p.how, p.seen)}`).join(', ') : `iPhone ${link(S.phone, S.seen)}`;
   put('banner', S.message ? `<div class="banner ${S.message.ok ? '' : 'bad'}"><p>${esc(S.message.text)}</p><button data-do="dismiss">OK</button></div>` : '');
   const working = S.busy || S.ask, ready = page === 'apps' && !working;
   let view;
