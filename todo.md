@@ -17,8 +17,10 @@
 
 5. **Second iPhone** — a spare one for testing. The version that supports it is installed; the main
    iPhone's apps, settings and copies stayed intact.
-   - Next: Music App and FlowState install on the spare without disturbing the main iPhone; each
-     iPhone renews with the other away.
+   - Music App and FlowState install on the spare, with the saved sign-in and certificate, and the
+     window asks which iPhone. Next: the main iPhone's apps still open; each iPhone renews with the
+     other away.
+   - Small fix: a message reads "Music App on iPhone 0.129.1"; put the version before the iPhone.
    - If the automatic renewals on 2026-12-27 fail, renew by hand before 2026-12-30. The version
      before this one is in `dist/previous/` on this PC.
 
