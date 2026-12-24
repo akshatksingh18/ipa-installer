@@ -424,6 +424,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("ipa-installer-github-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let app = |source_id: &str, build: &str| App {
+            iphone: String::new(),
             source_id: source_id.into(),
             id: String::new(),
             name: "App".into(),

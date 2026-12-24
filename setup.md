@@ -92,6 +92,13 @@ It needs [GitHub's `gh`](https://cli.github.com), signed in once with `gh auth l
 
 A new version of an "Only tell me" app is announced once, also across restarts.
 
+## Several iPhones
+
+Each iPhone's apps have their own version, expiry, alerts, settings, saved IPAs and data copies. The
+commands ask which iPhone when several are there; the background never asks and waits for the right one.
+What was saved before belongs to the main iPhone, recognised by an app whose expiry matches to the
+second; if none matches, "Renew all now" asks. A data copy is refused on any other iPhone.
+
 ## Data
 
 `%LOCALAPPDATA%\IpaInstaller` (`IPA_INSTALLER_DATA` overrides it).

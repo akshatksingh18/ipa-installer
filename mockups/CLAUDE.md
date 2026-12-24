@@ -5,7 +5,7 @@ Open each file in a browser.
 
 **Status:** `window.html` is decided: A for all four (calendar, renew at 3 days left, alerts only for
 problems, tray icon shown). `files.html` is decided: A, the Files page (Akshat left the pick to
-the agent).
+the agent). `iphones.html` waits for Akshat's pick; A is recommended.
 
 ## Files
 
@@ -13,6 +13,8 @@ the agent).
   renew, which alerts, tray icon, and every failure state.
 - `files.html` — read before building the list of IPA files in `Downloads\IPAs`: which app each file
   belongs to and what happens to it. A: Files page, B: under the calendar, C: by app.
+- `iphones.html` — read before showing a second iPhone in the window: A: a section for each iPhone,
+  B: switch between them, C: one list. Files, choosing the iPhone and Settings are the same in all.
 
 ## Working agreement
 

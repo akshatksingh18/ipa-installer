@@ -15,6 +15,13 @@
 4. **Put saved data back** — done: Music App got an older copy back over Wi-Fi, opened with its library and
    played a downloaded song. Use it on FlowState only after Akshat agrees.
 
+5. **Second iPhone** — a spare one for testing. The code is on branch `two-phones`.
+   - Do not install it before the first automatic renewals on 2026-12-27 have passed.
+   - The window still shows both iPhones' apps in one list. Akshat picks a layout from
+     `mockups/iphones.html` first; build that, then merge.
+   - Then, with both iPhones: the main one's apps and saved data are still there; Music App and
+     FlowState install on the spare without disturbing the main one; each renews with the other away.
+
 ## Later
 
 - Researched 2026-12 for ideas: Sideloadly, AltStore, SideStore, LiveContainer. Their useful parts are

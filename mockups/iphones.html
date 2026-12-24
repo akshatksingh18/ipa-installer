@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Mockups of the IPA Installer window with two iPhones, with sample data.">
+<title>IPA Installer with two iPhones, mockups</title>
+<style>
+/* Hallmark · v2.0.0 · shape: app screen · genre: modern-minimal · theme: custom (plain Windows look, by the owner's standing preference) · signature: the renewal calendar, by iPhone · scope: app
+ * critique: one accent for actions and state; the calendar shows the gap between renewal and expiry */
+:root {
+  color-scheme: light dark;
+  --font: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --page: oklch(94% 0.004 230); --surface: oklch(99% 0.002 230); --soft: oklch(95.5% 0.005 230);
+  --line: oklch(86% 0.008 230); --edge: oklch(60% 0.012 230);
+  --ink: oklch(24% 0.012 230); --quiet: oklch(45% 0.014 230);
+  --accent: oklch(47% 0.09 210); --on-accent: oklch(99% 0.002 230); --accent-soft: oklch(84% 0.05 210);
+  --warn: oklch(47% 0.11 60); --warn-soft: oklch(94% 0.04 80);
+  --bad: oklch(48% 0.16 27); --bad-soft: oklch(94% 0.03 27);
+  --r: 6px; --r-lg: 10px;
+}
+@media (prefers-color-scheme: dark) { :root {
+  --page: oklch(17% 0.006 230); --surface: oklch(23% 0.008 230); --soft: oklch(28% 0.009 230);
+  --line: oklch(36% 0.01 230); --edge: oklch(62% 0.012 230);
+  --ink: oklch(95% 0.004 230); --quiet: oklch(77% 0.01 230);
+  --accent: oklch(77% 0.09 210); --on-accent: oklch(20% 0.02 210); --accent-soft: oklch(44% 0.06 210);
+  --warn: oklch(82% 0.11 75); --warn-soft: oklch(32% 0.04 75);
+  --bad: oklch(77% 0.12 27); --bad-soft: oklch(32% 0.06 27);
+} }
+* { box-sizing: border-box; }
+html, body { margin: 0; overflow-x: clip; } [hidden] { display: none !important; }
+body { background: var(--page); color: var(--ink); font: 1rem/1.5 var(--font); }
+h1, h2, h3, p, ul, dl, dd, fieldset { margin: 0; padding: 0; }
+h1, h2, h3 { font-weight: 600; line-height: 1.25; overflow-wrap: break-word; min-width: 0; text-wrap: balance; }
+h2 { font-size: 1.375rem; } h3 { font-size: 1rem; }
+.small { font-size: .875rem; } .quiet { color: var(--quiet); }
+
+/* App */
+.app { min-height: 100vh; display: grid; grid-template-rows: auto 1fr auto; background: var(--surface); }
+.bar { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: .6rem 1.25rem; border-bottom: 1px solid var(--line); }
+.bar nav { display: flex; gap: 1.25rem; }
+.bar nav button { border: 0; background: none; padding: .4rem 0; border-radius: 0; border-bottom: 2px solid transparent; color: var(--quiet); }
+.bar nav button:hover { color: var(--ink); background: none; } .bar nav button[aria-current] { color: var(--ink); border-color: var(--accent); }
+a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.body { padding: 1.5rem 1.25rem; display: grid; gap: 1.5rem; }
+.main-body { min-height: 24rem; align-content: start; }
+.head { display: flex; flex-wrap: wrap; gap: 1rem; justify-content: space-between; align-items: center; }
+.head > div { flex: 1 1 20rem; min-width: 0; } .head p { color: var(--quiet); max-width: 58ch; margin-top: .25rem; }
+.head.warn, .head.bad { padding: 1rem; border-radius: var(--r); } .head.warn { background: var(--warn-soft); } .head.bad { background: var(--bad-soft); }
+.head.warn p, .head.bad p { color: var(--ink); }
+button { font: inherit; min-height: 2.5rem; padding: .4rem 1rem; border-radius: var(--r); border: 1px solid var(--edge); background: var(--surface); color: var(--ink); cursor: pointer; white-space: nowrap; }
+button:hover { background: var(--soft); } button:active { transform: translateY(1px); }
+button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); } button.primary:hover { text-decoration: underline; }
+button:disabled, button:disabled:hover { background: var(--soft); color: var(--quiet); border-color: var(--line); cursor: not-allowed; }
+.actions { display: flex; flex-wrap: wrap; gap: .6rem; }
+.foot { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .75rem; padding: .75rem 1.25rem; border-top: 1px solid var(--line); }
+.rows { list-style: none; }
+.meter { height: 8px; border-radius: 4px; background: var(--soft); overflow: hidden; } .meter i { display: block; height: 100%; background: var(--accent); }
+.meter.warn i { background: var(--warn); } .meter.bad i { background: var(--bad); }
+.t-warn { color: var(--warn); } .t-bad { color: var(--bad); }
+
+/* Renewal calendar */
+.cal { display: grid; grid-template-columns: 7.5rem repeat(9, minmax(0, 1fr)); row-gap: .5rem; font-variant-numeric: tabular-nums; }
+.cal .day { text-align: center; font-size: .875rem; color: var(--quiet); padding-block: .3rem; line-height: 1.3; }
+.cal .today { color: var(--ink); font-weight: 600; background: var(--soft); border-radius: var(--r); }
+.cal .name { align-self: center; line-height: 1.3; }
+.track { grid-column: 2 / -1; display: grid; grid-template-columns: subgrid; height: 3rem; border-top: 1px solid var(--line); align-items: center; }
+.track > * { grid-row: 1; }
+.span { height: 1.75rem; border-radius: var(--r); background: var(--accent-soft); } .span.warn { background: var(--warn-soft); border: 1px solid var(--warn); } .span.bad { background: var(--bad-soft); border: 1px solid var(--bad); }
+.mark { justify-self: center; font-size: .875rem; font-weight: 600; background: var(--accent); color: var(--on-accent); border-radius: 4px; padding: .1rem .3rem; }
+.key { display: flex; flex-wrap: wrap; gap: .4rem 1.25rem; font-size: .875rem; color: var(--quiet); align-items: center; }
+.key b { display: inline-block; width: 1.5rem; height: .8rem; border-radius: 3px; vertical-align: -1px; margin-right: .4rem; background: var(--accent-soft); } .key b.m { background: var(--accent); }
+
+
+.steps { list-style: none; display: grid; gap: .5rem; } .steps li { display: flex; justify-content: space-between; gap: 1rem; border-top: 1px solid var(--line); padding-top: .5rem; }
+.pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.25rem; align-items: start; }
+.facts { display: grid; grid-template-columns: 9rem minmax(0, 1fr); gap: .5rem 1rem; } .facts dt { color: var(--quiet); }
+.field { display: grid; gap: .3rem; max-width: 22rem; } .field input, .set input, select { font: inherit; height: 2.5rem; padding-inline: .7rem; border: 1px solid var(--edge); border-radius: var(--r); background: var(--surface); color: var(--ink); max-width: 100%; }
+.set { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .5rem 1.5rem; padding-block: .9rem; border-top: 1px solid var(--line); } .set > div { flex: 1 1 18rem; }
+@media (max-width: 44rem) {
+  .pair { grid-template-columns: minmax(0, 1fr); }
+  .cal { grid-template-columns: repeat(9, minmax(0, 1fr)); } .cal .name { grid-column: 1 / -1; } .cal .corner { display: none; } .track { grid-column: 1 / -1; }
+  .mark { font-size: .75rem; }
+}
+
+.banner { display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding: .75rem 1rem; border-radius: var(--r); background: var(--soft); overflow-wrap: anywhere; } .banner.bad { background: var(--bad-soft); }
+.meter i { transform-origin: left; width: 100%; }
+.view { display: grid; gap: 1.5rem; }
+.stack { display: grid; gap: 1.25rem; align-content: start; justify-items: start; } .stack > p { max-width: 60ch; }
+.warnings { list-style: none; display: grid; gap: .5rem; } .warnings li { background: var(--warn-soft); padding: .75rem 1rem; border-radius: var(--r); }
+/* History and the check: a narrow first column */
+.past li { display: grid; grid-template-columns: 5.5rem minmax(0, 1fr); overflow-wrap: anywhere; } .past { margin-top: .5rem; }
+.lines { grid-template-columns: 12rem minmax(0, 1fr); overflow-wrap: anywhere; } .lines dt { color: var(--ink); }
+@media (max-width: 44rem) { .lines { grid-template-columns: minmax(0, 1fr); } }
+/* File list */
+.files { list-style: none; border-bottom: 1px solid var(--line); }
+.files li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 15rem) 6rem; gap: .25rem 1.25rem; align-items: center; min-height: 4rem; padding-block: .5rem; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.files button { justify-self: end; } .files .off { color: var(--quiet); }
+@media (max-width: 44rem) { .files li { grid-template-columns: minmax(0, 1fr); } .files button { justify-self: start; } }
+/* Settings: a repository name is longer than a choice */
+.set input { width: 18rem; }
+body.drop .app { outline: 3px solid var(--accent); outline-offset: -3px; }
+/* Mockup only */
+.pickbar { display: flex; flex-wrap: wrap; gap: .75rem 1.5rem; padding: 1rem 1.25rem; align-items: end; }
+.pickbar label { display: grid; gap: .25rem; font-size: .875rem; }
+.pickbar p { flex-basis: 100%; }
+.frame { max-width: 60rem; margin: 0 auto 2rem; } .frame .app { min-height: 38rem; border: 1px solid var(--line); border-radius: var(--r-lg); overflow: clip; }
+/* New for two iPhones */
+.group { display: grid; gap: .75rem; }
+.phone-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: .25rem 1rem; }
+.switch { display: flex; gap: .5rem; } .switch button[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); }
+.choices { list-style: none; width: 100%; } .choices li { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .5rem 1rem; padding-block: .9rem; border-top: 1px solid var(--line); }
+.choices li > div { flex: 1 1 16rem; }
+</style>
+</head>
+<body>
+<div class="pickbar">
+  <label>Layout<select id="layout"><option value="a">A: a section for each iPhone</option><option value="b">B: switch between iPhones</option><option value="c">C: one list, iPhone under each app</option></select></label>
+  <label>Situation<select id="case"><option value="ok">Both fine</option><option value="spare">Spare is away</option><option value="main">Main iPhone is away, 2 days left</option></select></label>
+  <p class="small quiet" id="why"></p>
+</div>
+<div class="frame"><div class="app">
+  <header class="bar"><nav aria-label="Pages"><button data-page="apps">Apps</button><button data-page="files">Files</button><button data-page="install">Choose IPA</button><button data-page="settings">Settings</button></nav><span class="small quiet" id="phone"></span></header>
+  <main class="body main-body"><div id="view" class="view"></div></main>
+  <footer class="foot"><span class="small quiet">Drop an IPA here, or put a new version in Downloads\IPAs.</span><span class="actions"><button>Renew all now</button><button data-page="install">Choose IPA</button></span></footer>
+</div></div>
+<script>
+const $ = id => document.getElementById(id);
+let page = 'apps', shown = 0;
+const WHY = {
+  a: 'Everything is on one screen, and each iPhone says how it is connected. Recommended.',
+  b: 'Looks like today, but a problem on the other iPhone only shows as a mark on its button.',
+  c: 'Shortest, but the same app appears twice in a row and is easier to mix up.',
+};
+function phones() {
+  const c = $('case').value;
+  return [
+    { name: 'My iPhone', how: c === 'main' ? 'Not found since yesterday' : 'On Wi-Fi', bad: c === 'main', apps: [['Music App', '0.129.1', c === 'main' ? 2 : 6], ['FlowState', '0.66.0', c === 'main' ? 2 : 6]] },
+    { name: 'Spare iPhone', how: c === 'spare' ? 'Not found since yesterday' : 'On cable', away: c === 'spare', apps: [['Music App', '0.130.0', 5], ['FlowState', '0.67.0', 5]] },
+  ];
+}
+const day = add => { const d = new Date(); d.setDate(d.getDate() + add); return d; };
+const full = d => d.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
+function calendar(rows, titles = true) {
+  const days = Array.from({ length: 9 }, (_, i) => day(i - 1));
+  const top = titles ? `<span class="corner"></span>${days.map((d, i) => `<span class="day ${i === 1 ? 'today' : ''}">${d.toLocaleDateString('en-US', { weekday: 'short' })}<br>${d.getDate()}</span>`).join('')}` : '';
+  return `<div class="cal">${top}${rows.map(([name, , left, under]) => {
+    const warn = left < 3, renew = left - 3 + 1;
+    return `<div class="name">${name}${under ? `<br><span class="small">${under}</span>` : ''}<br><span class="small ${warn ? 't-warn' : 'quiet'}">${left} days left</span></div>
+      <div class="track"><span class="span ${warn ? 'warn' : ''}" style="grid-column:1 / ${left + 3}"></span>${warn ? '' : `<span class="mark" style="grid-column:${renew + 1}">Renew</span>`}</div>`;
+  }).join('')}</div>`;
+}
+const key = '<p class="key"><span><b></b>App works</span><span><b class="m"></b>Renews by itself</span></p>';
+function status(list) {
+  const lost = list.find(p => p.bad);
+  if (lost) return `<div class="head warn"><div><h2>${lost.name} can’t be found</h2><p>Unlock it on this Wi-Fi, or plug it in. Its apps still work until ${full(day(2)).split(',')[0]}.${list.length > 1 ? ' Spare iPhone is fine.' : ''}</p></div><button class="primary">Try now</button></div>`;
+  const next = Math.min(...list.flatMap(p => p.apps.map(a => a[2]))) - 3;
+  return `<div class="head"><div><h2>All ${list.flatMap(p => p.apps).length} apps are up to date</h2><p>Next renewal: ${full(day(next))}. Nothing for you to do.</p></div></div>`;
+}
+function apps() {
+  const all = phones(), layout = $('layout').value;
+  if (layout === 'a') return status(all) + all.map((p, i) => `<section class="group"><div class="phone-head"><h3>${p.name}</h3><span class="small ${p.bad ? 't-warn' : 'quiet'}">${p.how}</span></div>${calendar(p.apps, i === 0)}</section>`).join('') + key;
+  if (layout === 'b') return `<div class="switch" role="group" aria-label="iPhone">${all.map((p, i) => `<button data-phone="${i}" aria-pressed="${i === shown}">${p.name}${p.bad ? ' <span class="t-warn">(not found)</span>' : ''}</button>`).join('')}</div>` + status([all[shown]]) + calendar(all[shown].apps) + key;
+  const rows = all[0].apps.flatMap((_, i) => all.map(p => [...p.apps[i], p.name]));
+  return status(all) + calendar(rows) + key;
+}
+function files() {
+  const row = (name, file, lines, button) => `<li><div><h3>${name}</h3><p class="small quiet">${file}</p></div><div>${lines.map(([who, text]) => `<p class="small">${who}: ${text}</p>`).join('')}</div>${button ? `<button class="primary">${button}</button>` : ''}</li>`;
+  return `<div class="head"><div><h2>FlowState 0.67.0 is waiting for you</h2><p>You asked to be told first on My iPhone. Install when you’re ready.</p></div></div><ul class="files">
+    ${row('FlowState 0.67.0', 'FlowState-0.67.0.ipa', [['My iPhone', 'new version, only tells you'], ['Spare iPhone', 'installed']], 'Install')}
+    ${row('Music App 0.130.0', 'MusicApp-0.130.0.ipa', [['My iPhone', 'installs in a moment'], ['Spare iPhone', 'installed']])}</ul>`;
+}
+function install() {
+  const all = phones(), row = (p, now, does) => `<li><div><h3>${p.name}</h3><p class="small quiet">${p.how}. ${now}</p></div><button ${p.bad || p.away ? 'disabled' : ''}>${does}</button></li>`;
+  return `<div class="stack"><h2>Where should FlowState 0.67.0 go?</h2><ul class="choices">${row(all[0], 'Has 0.66.0, its data is kept.', 'Update here')}${row(all[1], 'Doesn’t have it yet, starts empty.', 'Install here')}</ul><div class="actions"><button>Cancel</button></div></div>`;
+}
+function settings() {
+  const row = (title, text, control) => `<div class="set"><div><h3>${title}</h3><p class="small quiet">${text}</p></div>${control}</div>`;
+  const pick = first => `<span class="actions"><select aria-label="New versions"><option>${first}</option></select><button>Save data now</button><button>Put data back</button></span>`;
+  return phones().map((p, i) => `<section class="group"><h2>${p.name}</h2><div>${p.apps.map(([name, version]) => row(name, `Version ${version}. Data last saved from this iPhone today.`, pick(name === 'FlowState' && !i ? 'Only tell me' : 'Install new versions'))).join('')}</div></section>`).join('');
+}
+function draw() {
+  $('why').textContent = WHY[$('layout').value];
+  $('phone').textContent = phones().map(p => `${p.name}: ${p.bad || p.away ? 'away' : p.how.toLowerCase().replace('wi-fi', 'Wi-Fi')}`).join(', ');
+  document.querySelectorAll('nav [data-page]').forEach(b => b.dataset.page === page ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
+  $('view').innerHTML = { apps, files, install, settings }[page]();
+}
+document.addEventListener('change', draw);
+document.addEventListener('click', event => {
+  const b = event.target.closest('button');
+  if (b?.dataset.page) page = b.dataset.page;
+  if (b?.dataset.phone) shown = Number(b.dataset.phone);
+  draw();
+});
+draw();
+</script>
+</body>
+</html>
