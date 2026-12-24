@@ -15,12 +15,12 @@
 4. **Put saved data back** — done: Music App got an older copy back over Wi-Fi, opened with its library and
    played a downloaded song. Use it on FlowState only after Akshat agrees.
 
-5. **Second iPhone** — a spare one for testing. The code is on branch `two-phones`.
-   - Do not install it before the first automatic renewals on 2026-12-27 have passed.
-   - The window shows a section for each iPhone and asks where an app goes. Merge and install after
-     the renewals.
-   - Then, with both iPhones: the main one's apps and saved data are still there; Music App and
-     FlowState install on the spare without disturbing the main one; each renews with the other away.
+5. **Second iPhone** — a spare one for testing. The version that supports it is installed; the main
+   iPhone's apps, settings and copies stayed intact.
+   - Next: Music App and FlowState install on the spare without disturbing the main iPhone; each
+     iPhone renews with the other away.
+   - If the automatic renewals on 2026-12-27 fail, renew by hand before 2026-12-30. The version
+     before this one is in `dist/previous/` on this PC.
 
 ## Later
 
