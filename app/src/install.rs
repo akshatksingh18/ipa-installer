@@ -6,6 +6,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
+use idevice::IdeviceError;
+use idevice::usbmuxd::errors::UsbmuxdError;
 use plume_core::MachO;
 use plume_utils::{Bundle, Device, Package, PlistInfoTrait, Signer, SignerMode, SignerOptions};
 
@@ -445,10 +447,15 @@ async fn send(
     }
 }
 
+/// Whether the iPhone left, as a sleeping one does. It then drops the connection, or Apple's service
+/// no longer knows the iPhone ("bad device") or cannot reach it.
 fn dropped(error: &plume_utils::Error) -> bool {
     matches!(
         error,
-        plume_utils::Error::Idevice(idevice::IdeviceError::Socket(_))
+        plume_utils::Error::Idevice(
+            IdeviceError::Socket(_)
+                | IdeviceError::Usbmuxd(UsbmuxdError::BadDevice | UsbmuxdError::ConnectionRefused)
+        )
     )
 }
 
@@ -608,5 +615,15 @@ mod tests {
         assert_eq!(trouble(&error), Trouble::Phone);
         assert!(matches!(stop(&error), Some(Stop::Phone(_))));
         assert_eq!(trouble(&anyhow!("anything else")), Trouble::Other);
+    }
+
+    #[test]
+    fn an_iphone_that_left_did_not_refuse_the_app() {
+        for left in [UsbmuxdError::BadDevice, UsbmuxdError::ConnectionRefused] {
+            let error = explain_install(IdeviceError::from(left).into());
+            assert_eq!(trouble(&error), Trouble::Phone);
+        }
+        let error = explain_install(IdeviceError::from(UsbmuxdError::BadCommand).into());
+        assert_eq!(trouble(&error), Trouble::Other);
     }
 }
