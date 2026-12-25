@@ -18,13 +18,14 @@
 5. **Second iPhone** — a spare one for testing. The version that supports it is installed; the main
    iPhone's apps, settings and copies stayed intact.
    - Music App and FlowState install on the spare, with the saved sign-in and certificate, and the
-     window asks which iPhone. The main iPhone's apps still open afterwards. The spare also updated
-     Music App by itself and handed over its crash reports. Next: each iPhone renews with the other
+     window asks which iPhone. The main iPhone's apps still open afterwards. Both iPhones also
+     updated Music App by themselves, the spare by cable and the main one over Wi-Fi. Next: each iPhone renews with the other
      away.
    - Small fix: a message reads "Music App on iPhone 0.129.1"; put the version before the iPhone.
-   - If the automatic renewals on 2026-12-27 fail, renew by hand before 2026-12-30. The version
+   - Due by themselves: FlowState on the main iPhone on 2026-12-27, the other three apps on 2026-12-29
+     (an update moves an app's date). If that fails, renew by hand before 2026-12-30 and 2027-01-01. The version
      before this one is in `dist/previous/` on this PC.
-6. **Stay open during app testing** — agreed; build it after the 2026-12-27 renewals. While
+6. **Stay open during app testing** — agreed; build it after the renewals in step 5. While
    iphone-control tests one iPhone, leave that iPhone alone (no looking, updates, renewals or data
    copies) and keep looking after the other one. Both tools can be open at once: an update went
    through on the spare while iphone-control was connected but idle. During taps it is untested. A renewal that

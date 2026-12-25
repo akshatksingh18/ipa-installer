@@ -11,7 +11,8 @@ with the iPhone asleep at the start. The first automatic one is due
 them by itself, also when the iPhone fell asleep halfway. It saves app data (proven with both) and
 looks at the iPhone every few hours; putting saved data back is proven on Music App (Wi-Fi, an older copy in a newer version); going back a
 version and collecting a real crash report are built but untried. It asks about a backup before a FlowState update. Keep Impactor and Sideloadly in use until the gate in `todo.md` passes.
-With two real iPhones, installing on each works; renewing and updating with both is not proven yet.
+With two real iPhones, installing and updating each works, by cable and over Wi-Fi; renewing with both
+is not proven yet.
 
 ## Files
 
