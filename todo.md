@@ -27,7 +27,11 @@
 6. **Stay open during app testing** — agreed; build it after the 2026-12-27 renewals. While
    iphone-control tests one iPhone, leave that iPhone alone (no looking, updates, renewals or data
    copies) and keep looking after the other one. Both tools can be open at once: an update went
-   through on the spare while iphone-control was connected but idle. During taps it is untested. A renewal that is nearly too late must still alert.
+   through on the spare while iphone-control was connected but idle. During taps it is untested. A renewal that
+   is nearly too late must still alert.
+7. **Notice a wrong start** — build with step 6. Started by an agent's own shell inside the Claude app,
+   the tool reads an old private copy of its data (`setup.md`), and Apple then refuses the sign-in.
+   It should notice this, change nothing, and say how to start it properly.
 
 ## Later
 

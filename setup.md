@@ -104,7 +104,8 @@ second; if none matches, "Renew all now" asks. A data copy is refused on any oth
 `%LOCALAPPDATA%\IpaInstaller` (`IPA_INSTALLER_DATA` overrides it).
 Commands run by an agent inside the Claude desktop app write to a private copy of it under
 `%LOCALAPPDATA%\Packages\Claude_*`, which then hides the real files from that agent. Run commands that
-save something in the Terminal panel, or use the window.
+save something in the Terminal panel, or use the window. Start the tool itself there too: started by
+the agent's own shell, it reads the old private copy and reports that Apple needs a new sign-in.
 
 - Encrypted with Windows DPAPI for this Windows user: the Apple session, the signing key, copies
   of app data (`copies\`), and the renewed apps, settings and history. They cannot be copied to another PC; sign in again there.
