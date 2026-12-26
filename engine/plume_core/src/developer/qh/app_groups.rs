@@ -61,10 +61,15 @@ impl DeveloperSession {
         identifier: &String,
     ) -> Result<ApplicationGroup, Error> {
         if let Some(app_group) = self.qh_get_app_group(team_id, identifier).await? {
-            Ok(app_group)
-        } else {
-            let response = self.qh_add_app_group(team_id, name, identifier).await?;
-            Ok(response.application_group)
+            return Ok(app_group);
+        }
+        match self.qh_add_app_group(team_id, name, identifier).await {
+            Ok(response) => Ok(response.application_group),
+            // The app and its widget register at once, so the other one may have just made it.
+            Err(error) => self
+                .qh_get_app_group(team_id, identifier)
+                .await?
+                .ok_or(error),
         }
     }
 

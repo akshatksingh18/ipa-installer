@@ -23,6 +23,7 @@ Copied from [Impactor](https://github.com/claration/Impactor) v2.7.3, commit
   identity has time limits and retries, and problems return errors instead of panicking.
 - `omnisette`: always gets the Mac identity from a server; the local providers and their
   `android-loader` dependency are gone.
+- `plume_core`: an app and its widget can create the shared group they both need at the same moment.
 - `plume_core`: Apple requests time out after 60 seconds. New keys are made with `rsa` 0.10.
 - `plume_utils`: dropped the unused `plume_store` dependency. `Device` can also be reached at its Wi-Fi
   address (`Direct`), kept open by answering its heartbeat, and installing an app or its permission file works either way.
