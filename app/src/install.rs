@@ -429,16 +429,20 @@ async fn send(
     let limit = send_within(size(app));
     let mut tries = 1;
     loop {
-        let progress = host.clone();
-        let sending = phone.install_app(app, move |percent| {
-            progress.percent(percent);
-            async {}
+        let (sender, app, progress) = (phone.clone(), app.clone(), host.clone());
+        let sending = alone(limit, move || async move {
+            sender
+                .install_app(&app, move |percent| {
+                    progress.percent(percent);
+                    async {}
+                })
+                .await
         });
-        let stopped = match tokio::time::timeout(limit, sending).await {
-            Ok(Ok(())) => return Ok(()),
-            Ok(Err(error)) if !dropped(&error) => return Err(explain_install(error)),
-            Ok(Err(error)) => explain_install(error),
-            Err(_) => Stop::Phone("The iPhone went quiet while receiving the app".into()).into(),
+        let stopped = match sending.await? {
+            Some(Ok(())) => return Ok(()),
+            Some(Err(error)) if !dropped(&error) => return Err(explain_install(error)),
+            Some(Err(error)) => explain_install(error),
+            None => Stop::Phone("The iPhone went quiet while receiving the app".into()).into(),
         };
         if tries == 3 {
             return Err(stopped);
@@ -447,6 +451,22 @@ async fn send(
         *phone = find_phone(store, host.as_ref(), mark).await?.0;
         tries += 1;
     }
+}
+
+/// Runs work that sends files to the iPhone, on a runtime with one thread; `None` when time is up. On
+/// any other runtime the library waits without end to close a file on an iPhone that fell asleep, and
+/// no time limit around it helps.
+async fn alone<T: Send + 'static, F: Future<Output = T>>(
+    limit: Duration,
+    work: impl FnOnce() -> F + Send + 'static,
+) -> Result<Option<T>> {
+    tokio::task::spawn_blocking(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        Ok(runtime.block_on(async { tokio::time::timeout(limit, work()).await.ok() }))
+    })
+    .await?
 }
 
 /// How long one try at sending may take. A sleeping iPhone can leave without the connection ending,
@@ -640,6 +660,19 @@ mod tests {
         }
         let error = explain_install(IdeviceError::from(UsbmuxdError::BadCommand).into());
         assert_eq!(trouble(&error), Trouble::Other);
+    }
+
+    #[test]
+    fn sending_runs_on_one_thread_and_ends_in_time() {
+        use tokio::runtime::{Handle, Runtime, RuntimeFlavor};
+        let runtime = Runtime::new().unwrap();
+        let minute = Duration::from_secs(60);
+        let one = alone(minute, || async {
+            Handle::current().runtime_flavor() == RuntimeFlavor::CurrentThread
+        });
+        assert_eq!(runtime.block_on(one).unwrap(), Some(true));
+        let stuck = alone(Duration::from_millis(20), std::future::pending::<()>);
+        assert_eq!(runtime.block_on(stuck).unwrap(), None);
     }
 
     #[test]
