@@ -1,7 +1,7 @@
 //! The one way an app reaches the iPhone, shared by every command, the window and renewal.
 
 use std::fmt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -424,12 +424,12 @@ async fn send(
     host: &SharedHost,
     mark: &str,
     phone: &mut Device,
-    app: &PathBuf,
+    app: &Path,
 ) -> Result<()> {
     let limit = send_within(size(app));
     let mut tries = 1;
     loop {
-        let (sender, app, progress) = (phone.clone(), app.clone(), host.clone());
+        let (sender, app, progress) = (phone.clone(), app.to_path_buf(), host.clone());
         let sending = alone(limit, move || async move {
             sender
                 .install_app(&app, move |percent| {
