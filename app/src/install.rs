@@ -426,25 +426,40 @@ async fn send(
     phone: &mut Device,
     app: &PathBuf,
 ) -> Result<()> {
+    let limit = send_within(size(app));
     let mut tries = 1;
     loop {
         let progress = host.clone();
-        let sent = phone
-            .install_app(app, move |percent| {
-                progress.percent(percent);
-                async {}
-            })
-            .await;
-        match sent {
-            Ok(()) => return Ok(()),
-            Err(error) if dropped(&error) && tries < 3 => {
-                host.say("The iPhone went quiet. Sending the app again.");
-                *phone = find_phone(store, host.as_ref(), mark).await?.0;
-                tries += 1;
-            }
-            Err(error) => return Err(explain_install(error)),
+        let sending = phone.install_app(app, move |percent| {
+            progress.percent(percent);
+            async {}
+        });
+        let stopped = match tokio::time::timeout(limit, sending).await {
+            Ok(Ok(())) => return Ok(()),
+            Ok(Err(error)) if !dropped(&error) => return Err(explain_install(error)),
+            Ok(Err(error)) => explain_install(error),
+            Err(_) => Stop::Phone("The iPhone went quiet while receiving the app".into()).into(),
+        };
+        if tries == 3 {
+            return Err(stopped);
         }
+        host.say("The iPhone went quiet. Sending the app again.");
+        *phone = find_phone(store, host.as_ref(), mark).await?.0;
+        tries += 1;
     }
+}
+
+/// How long one try at sending may take. A sleeping iPhone can leave without the connection ending,
+/// and then nothing else would stop the wait. Slow Wi-Fi still manages 256 KB a second.
+fn send_within(bytes: u64) -> Duration {
+    Duration::from_secs(2 * 60 + bytes / (256 * 1024))
+}
+
+fn size(path: &Path) -> u64 {
+    let Ok(entries) = std::fs::read_dir(path) else {
+        return std::fs::metadata(path).map_or(0, |file| file.len());
+    };
+    entries.flatten().map(|entry| size(&entry.path())).sum()
 }
 
 /// Whether the iPhone left, as a sleeping one does. It then drops the connection, or Apple's service
@@ -625,5 +640,11 @@ mod tests {
         }
         let error = explain_install(IdeviceError::from(UsbmuxdError::BadCommand).into());
         assert_eq!(trouble(&error), Trouble::Other);
+    }
+
+    #[test]
+    fn a_large_app_gets_more_time() {
+        assert_eq!(send_within(0), Duration::from_secs(120));
+        assert_eq!(send_within(100 * 1024 * 1024), Duration::from_secs(520));
     }
 }

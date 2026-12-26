@@ -38,7 +38,8 @@ for it on the Wi-Fi itself and connects directly, with the trust record in `C:\P
 its saved IPA is signed again and installed over itself. The expiry is read from the iPhone first, so
 an app another tool renewed is skipped. After a failure it tries again: iPhone missing, also when it
 leaves during the transfer, for an hour (tried as soon as it is back), no internet 30 minutes, refused by Apple or the iPhone 3 hours, sign-in needed
-12 hours. With "Update and renew" set to night, renewals and updates wait for 1 to 6 AM, except for an
+12 hours. Sending an app that gets no answer
+starts over after two minutes, longer for a large app. With "Update and renew" set to night, renewals and updates wait for 1 to 6 AM, except for an
 app with 2 days left; "Renew all now", Install and Try now never wait. Alerts come at once for a sign-in, otherwise at 2 days left, at most about once a day.
 `log.txt` in the data folder shows what happened. Windows' Do Not Disturb hides the alert banner; the
 alert then waits in the notification centre.
