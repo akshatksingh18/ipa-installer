@@ -22,8 +22,8 @@
      updated Music App by themselves, the spare by cable and the main one over Wi-Fi. Next: each iPhone renews with the other
      away.
    - Small fix: a message reads "Music App on iPhone 0.129.1"; put the version before the iPhone.
-   - Due by themselves: FlowState on the main iPhone on 2026-12-27, the other three apps on 2026-12-29
-     (an update moves an app's date). If that fails, renew by hand before 2026-12-30 and 2027-01-01. The version
+   - Due by themselves: FlowState and Music App on both iPhones on 2026-12-30
+     (an update moves an app's date). If that fails, renew by hand before 2027-01-02. The version
      before this one is in `dist/previous/` on this PC.
 6. **Stay open during app testing** — agreed; build it after the renewals in step 5. While
    iphone-control tests one iPhone, leave that iPhone alone (no looking, updates, renewals or data
