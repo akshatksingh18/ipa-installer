@@ -7,8 +7,11 @@
    - The iPhone leaves the Wi-Fi while locked and returns only briefly, so keep looking and alert days
      before expiry.
    - Gate: FlowState and Music App each complete a real renewal by themselves (`log.txt` in the data
-     folder shows it). Impactor may refresh them first, which hides the proof but does no harm. Only then retire Impactor and
+     folder shows it). FlowState has (main iPhone, Wi-Fi); Music App has not. Only then retire Impactor and
      Sideloadly.
+   - Keep Sideloadly closed: it still refreshes Music App every four days from an old IPA (0.124.2) and put
+     that over a newer build on the main iPhone; the tool put the newer one back 5.5 hours later. It starts
+     with Windows, so remove that refresh when retiring it.
    - Still untried by hand: dropping an IPA on the window, the tray icon's right-click menu, a full
      install and Try now from the Files page, Go back, and waiting for the night ("Update and renew" is on "At any time").
 
@@ -22,8 +25,8 @@
      updated Music App by themselves, the spare by cable and the main one over Wi-Fi. Next: each iPhone renews with the other
      away.
    - Small fix: a message reads "Music App on iPhone 0.129.1"; put the version before the iPhone.
-   - Due by themselves: FlowState and Music App on both iPhones on 2026-12-30
-     (an update moves an app's date). If that fails, renew by hand before 2027-01-02. The version
+   - Due by themselves: Music App on 2026-12-31 (spare) and 2027-01-01 (main), FlowState on the spare on
+     2027-01-01 (an update moves an app's date). If that fails, renew by hand before 2027-01-04. The version
      before this one is in `dist/previous/` on this PC.
 6. **Stay open during app testing** — agreed; build it after the renewals in step 5. While
    iphone-control tests one iPhone, leave that iPhone alone (no looking, updates, renewals or data
