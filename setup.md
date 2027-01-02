@@ -100,13 +100,22 @@ install asks where the app goes once a second iPhone is there or known; the back
 What was saved before belongs to the main iPhone, recognised by an app whose expiry matches to the
 second; if none matches, "Renew all now" asks. A data copy is refused on any other iPhone.
 
+## While an app is tested
+
+The tool can stay open while iphone-control tests an iPhone. It sees which iPhone is held from the
+lock files in `%USERPROFILE%\.local\share\iphone-control\devices`, leaves that one alone (no looks,
+updates, renewals, copies or visits), and keeps looking after the others. The page then says "being
+tested". Something you start yourself asks first. With 2 days left on a due app, it alerts that the
+test holds up renewal. The iPhone counts as tested until iphone-control's daemon ends or switches to
+another iPhone, so stop the daemon after a test.
+
 ## Data
 
 `%LOCALAPPDATA%\IpaInstaller` (`IPA_INSTALLER_DATA` overrides it).
 Commands run by an agent inside the Claude desktop app write to a private copy of it under
 `%LOCALAPPDATA%\Packages\Claude_*`, which then hides the real files from that agent. Run commands that
 save something in the Terminal panel, or use the window. Start the tool itself there too: started by
-the agent's own shell, it reads the old private copy and reports that Apple needs a new sign-in.
+the agent's own shell, it says so and ends without changing anything.
 
 - Encrypted with Windows DPAPI for this Windows user: the Apple session, the signing key, copies
   of app data (`copies\`), and the renewed apps, settings and history. They cannot be copied to another PC; sign in again there.
