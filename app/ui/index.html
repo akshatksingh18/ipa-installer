@@ -151,6 +151,7 @@ const quiet = seen => {
 };
 const link = (how, seen) => ({ cable: 'on cable', wifi: 'on Wi-Fi' }[how] ?? quiet(seen));
 const several = () => S.iphones.length > 1;
+const doing = p => p.tested ? 'being tested' : link(p.how, p.seen);
 const phoneOf = mark => S.iphones.find(p => p.mark === mark);
 const appsOn = phone => S.apps.filter(a => a.iphone === phone.mark);
 /** An app's name, with its iPhone when there are several. */
@@ -191,7 +192,7 @@ function status() {
 
 /** One calendar, or one for each iPhone with the days only above the first. */
 function calendar() {
-  const parts = several() ? S.iphones.map((p, i) => `<section class="group"><div class="phone-head"><h3>${esc(p.name)}</h3><span class="small ${p.problem?.kind === 'phone' ? 't-warn' : 'quiet'}">${capital(link(p.how, p.seen))}</span></div>${rows(appsOn(p), i === 0, p.problem)}</section>`).join('') : rows(S.apps, true, S.problem);
+  const parts = several() ? S.iphones.map((p, i) => `<section class="group"><div class="phone-head"><h3>${esc(p.name)}</h3><span class="small ${p.problem?.kind === 'phone' ? 't-warn' : 'quiet'}">${capital(doing(p))}</span></div>${rows(appsOn(p), i === 0, p.problem)}</section>`).join('') : rows(S.apps, true, S.problem);
   return `${parts}<p class="key"><span><b></b>App works</span><span><b class="m"></b>Renews by itself</span></p>`;
 }
 
@@ -322,7 +323,7 @@ const FILE = {
   unreadable: ['Can’t be read', 'It may still be copying'],
 };
 const fileName = f => `${f.app ?? 'Unknown app'} ${f.version}`.trim();
-const waits = f => !S.account ? 'once you sign in to Apple' : (phoneOf(f.iphone)?.how ?? S.phone) === 'none' ? `when ${several() ? phoneOf(f.iphone)?.name : 'your iPhone'} is back` : 'in a moment';
+const waits = f => !S.account ? 'once you sign in to Apple' : phoneOf(f.iphone)?.tested ? 'after the test' : (phoneOf(f.iphone)?.how ?? S.phone) === 'none' ? `when ${several() ? phoneOf(f.iphone)?.name : 'your iPhone'} is back` : 'in a moment';
 
 function files() {
   const first = S.files[0], same = S.files.filter(f => f.status === first?.status), count = new Set(same.map(f => f.file)).size, one = count === 1;
@@ -357,7 +358,7 @@ function render(state) {
   if (!S) return;
   if (page === 'signin' && S.message?.ok) page = 'apps';
   document.querySelectorAll('[data-page]').forEach(b => b.dataset.page === page ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
-  document.getElementById('phone').textContent = several() ? S.iphones.map(p => `${p.name} ${link(p.how, p.seen)}`).join(', ') : `iPhone ${link(S.phone, S.seen)}`;
+  document.getElementById('phone').textContent = several() ? S.iphones.map(p => `${p.name} ${doing(p)}`).join(', ') : `iPhone ${link(S.phone, S.seen)}`;
   put('banner', S.message ? `<div class="banner ${S.message.ok ? '' : 'bad'}"><p>${esc(S.message.text)}</p><button data-do="dismiss">OK</button></div>` : '');
   const working = S.busy || S.ask, ready = page === 'apps' && !working;
   let view;

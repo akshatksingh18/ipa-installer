@@ -23,7 +23,7 @@ use wry::{DragDropEvent, NewWindowResponse, WebContext, WebView, WebViewBuilder}
 
 use crate::install::is_ipa;
 use crate::renew::{self, DAY, Hours};
-use crate::store::Store;
+use crate::store::{Store, WRONG_START};
 use crate::view::{Alert, Answer, Change, Command, Event, State};
 use crate::{choose_tls, inbox, now, worker};
 
@@ -94,6 +94,17 @@ pub fn run() {
     let Some(signals) = Signals::first_copy(quit, background) else {
         return;
     };
+    if let Err(error) = Store::open()
+        && error.to_string() == WRONG_START
+    {
+        // Every alert about the apps would be wrong, so end instead.
+        Toast::new(APP_ID)
+            .title("IPA Installer did not start")
+            .text1(WRONG_START)
+            .show()
+            .ok();
+        std::process::exit(1);
+    }
     choose_tls();
 
     let event_loop = EventLoopBuilder::<Message>::with_user_event().build();

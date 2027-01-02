@@ -47,6 +47,8 @@ pub struct Handset {
     pub name: String,
     /// "cable", "wifi" or "none".
     pub how: &'static str,
+    /// Being tested with iphone-control, so it is left alone.
+    pub tested: bool,
     pub seen: Option<i64>,
     pub problem: Option<Problem>,
 }

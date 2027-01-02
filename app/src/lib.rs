@@ -15,6 +15,7 @@ pub mod plan;
 pub mod renew;
 pub mod restore;
 pub mod store;
+pub mod testing;
 pub mod view;
 #[cfg(windows)]
 pub mod window;

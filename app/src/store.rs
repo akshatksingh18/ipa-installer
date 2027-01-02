@@ -28,16 +28,33 @@ pub struct Store {
     dir: PathBuf,
 }
 
+/// Said when this was started from inside another app that gives it a private copy of its data.
+pub const WRONG_START: &str = "Started from inside another app, such as Claude, so the saved sign-in and apps can't be read. Nothing was changed. Start it from the Start menu or a terminal";
+
+/// Whether Windows puts what is written in this folder somewhere else, as it does for programs that
+/// some apps start. Only a new file shows it: files that were never changed there look normal.
+fn is_private_copy(dir: &Path) -> bool {
+    let name = format!("where-{}.tmp", std::process::id());
+    let probe = dir.join(&name);
+    if fs::write(&probe, "").is_err() {
+        return false;
+    }
+    let real = (probe.canonicalize(), dir.canonicalize());
+    fs::remove_file(&probe).ok();
+    matches!(real, (Ok(probe), Ok(dir)) if probe != dir.join(&name))
+}
+
 impl Store {
     pub fn open() -> Result<Self> {
-        let dir = match std::env::var_os("IPA_INSTALLER_DATA") {
-            Some(dir) => PathBuf::from(dir),
-            None => {
-                PathBuf::from(std::env::var_os("LOCALAPPDATA").context("LOCALAPPDATA is not set")?)
-                    .join("IpaInstaller")
-            }
-        };
-        Self::at(dir)
+        if let Some(dir) = std::env::var_os("IPA_INSTALLER_DATA") {
+            return Self::at(dir.into());
+        }
+        let dir = std::env::var_os("LOCALAPPDATA").context("LOCALAPPDATA is not set")?;
+        let store = Self::at(PathBuf::from(dir).join("IpaInstaller"))?;
+        if is_private_copy(&store.dir) {
+            bail!(WRONG_START);
+        }
+        Ok(store)
     }
 
     pub fn at(dir: PathBuf) -> Result<Self> {
@@ -324,6 +341,15 @@ fn unprotect(_: &[u8]) -> Result<Vec<u8>> {
 #[cfg(all(test, windows))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_normal_folder_is_no_private_copy() {
+        let dir = std::env::temp_dir().join(format!("ipa-where-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        assert!(!is_private_copy(&dir));
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
+        fs::remove_dir_all(&dir).ok();
+    }
 
     #[test]
     fn secrets_are_encrypted_on_disk_and_read_back() {

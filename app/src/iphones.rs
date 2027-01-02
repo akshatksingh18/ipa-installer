@@ -206,6 +206,15 @@ impl Memory {
             app.name.clone()
         }
     }
+
+    /// The same with a version, which goes before the iPhone.
+    pub fn title_at(&self, app: &App, version: &str) -> String {
+        let app = App {
+            name: format!("{} {version}", app.name),
+            ..app.clone()
+        };
+        self.title(&app)
+    }
 }
 
 #[cfg(test)]
@@ -367,6 +376,8 @@ mod tests {
         assert_eq!(memory.place(MAIN), "your iPhone");
         let (mut memory, spare) = both();
         assert_eq!(memory.title(&app(&spare, "2", 0)), "App on Spare");
+        let title = memory.title_at(&app(&spare, "2", 0), "2.0");
+        assert_eq!(title, "App 2.0 on Spare");
         memory.meet(SPARE, "Mine", false);
         assert_eq!(memory.iphone_name(MAIN), "Mine (main)");
         assert_ne!(memory.iphone_name(&spare), memory.iphone_name(MAIN));

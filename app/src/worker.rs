@@ -27,7 +27,7 @@ use crate::view::{
     Alert, Answer, Ask, Busy, Change, Checked, Command, Event, Handset, Line, Message, Phone,
     Problem, Saved, State,
 };
-use crate::{apple, copy, crashes, local_hour, now, phone, plan, restore};
+use crate::{apple, copy, crashes, local_hour, now, phone, plan, restore, testing};
 
 const LOOK_EVERY: Duration = Duration::from_secs(60);
 /// A locked iPhone leaves the Wi-Fi and is back for only about half a minute at a time.
@@ -118,6 +118,8 @@ struct Watch {
     visit_at: i64,
     /// Why the last visit failed, to log it once.
     visit_failed: String,
+    /// Being tested at the last look.
+    tested: bool,
 }
 
 impl Watch {
@@ -131,6 +133,7 @@ impl Watch {
             problem: None,
             visit_at: 0,
             visit_failed: String::new(),
+            tested: false,
         }
     }
 
@@ -214,8 +217,12 @@ impl Worker {
                     marks.sort_by_key(|mark| !self.watch(mark).present());
                     for mark in marks {
                         let apps: Vec<App> = memory.on(&mark).cloned().collect();
-                        if !apps.is_empty() {
-                            self.renew(&mark, apps);
+                        if apps.is_empty() {
+                            continue;
+                        }
+                        match self.undisturbed(&mark) {
+                            Ok(()) => self.renew(&mark, apps),
+                            Err(error) => self.report(&error),
                         }
                     }
                 }
@@ -263,6 +270,7 @@ impl Worker {
                     mark: mark.clone(),
                     name,
                     how: watch.how,
+                    tested: watch.tested,
                     seen: watch.answered.then_some(watch.seen),
                     problem: watch.problem.clone(),
                 }
@@ -568,8 +576,64 @@ impl Worker {
         }
     }
 
+    fn is_tested(&self, mark: &str) -> bool {
+        let udid = self.memory(|memory| memory.iphone(mark).map(|phone| phone.udid.clone()));
+        udid.is_some_and(|udid| testing::is_tested(&udid))
+    }
+
+    /// Asks before something the person started disturbs a test.
+    fn undisturbed(&self, mark: &str) -> Result<()> {
+        if !self.is_tested(mark) {
+            return Ok(());
+        }
+        let place = capital(&self.memory(|memory| memory.place(mark)));
+        self.host.begin("Waiting for your answer".into(), None);
+        let question =
+            format!("{place} is being tested with iphone-control, and this disturbs it. Go on?");
+        if !self.host.confirm(&question, false)? {
+            bail!("{place} was left alone, because it is being tested");
+        }
+        Ok(())
+    }
+
+    /// Whether to leave an iPhone alone because it is being tested. Alerts when a renewal can't
+    /// wait much longer for the end of the test.
+    fn left_alone(&mut self, mark: &str) -> bool {
+        let tested = self.is_tested(mark);
+        let place = capital(&self.memory(|memory| memory.place(mark)));
+        if self.watch(mark).tested != tested {
+            self.watch(mark).tested = tested;
+            self.show();
+            self.host.say(&if tested {
+                format!("{place} is being tested, so it is left alone.")
+            } else {
+                format!("The test on {place} ended.")
+            });
+        }
+        if !tested {
+            return false;
+        }
+        let at = now();
+        let alert = self.memory(|memory| {
+            let mut due = memory.due(at);
+            due.retain(|app| app.iphone == mark && app.expires - at <= 2 * DAY);
+            let soonest = due.first()?.expires;
+            let names: Vec<String> = due.iter().map(|app| memory.title(app)).collect();
+            let alert = memory.should_alert(mark, Trouble::Phone, Some(soonest), at);
+            alert.then(|| test_alert(&names, &place, soonest, at))
+        });
+        if let Some(alert) = alert {
+            self.host.say(&format!("{}. {}", alert.title, alert.text));
+            (self.host.publish)(Event::Alert(alert));
+        }
+        true
+    }
+
     /// Updates and renews the apps on one iPhone when it is time.
     fn look_after(&mut self, mark: &str, hurry: Option<&HashSet<UpdateKey>>) {
+        if self.left_alone(mark) {
+            return;
+        }
         let due_now = |memory: &renew::Memory| {
             let mut due = match hurry {
                 Some(_) => memory.due(now()),
@@ -651,7 +715,7 @@ impl Worker {
                 if memory.announced.get(&app.key()) != Some(&ipa.build) {
                     let build = ipa.build.clone();
                     self.memory(|memory| memory.announced.insert(app.key(), build));
-                    let alert = ready_alert(&name, &ipa);
+                    let alert = ready_alert(&memory.title_at(&app, &ipa.version));
                     self.host
                         .finish(true, format!("{}. {}", alert.title, alert.text));
                     (self.host.publish)(Event::Alert(alert));
@@ -862,6 +926,7 @@ impl Worker {
             Ok,
         );
         let result = mark.and_then(|mark| {
+            self.undisturbed(&mark)?;
             self.backed_up(&ipa, &mark)?;
             let _lock = self.store.lock()?;
             self.job(install::install(&self.store, &host, &ipa, &mark, Mode::Ask))
@@ -870,8 +935,8 @@ impl Worker {
             Ok(Some(app)) => {
                 self.watch(&app.iphone).well();
                 self.show();
-                let title = self.memory(|memory| memory.title(&app));
-                self.done(true, format!("{title} {} is installed.", app.version));
+                let title = self.memory(|memory| memory.title_at(&app, &app.version));
+                self.done(true, format!("{title} is installed."));
             }
             Ok(None) => {}
             Err(error) => self.report(&error),
@@ -891,7 +956,8 @@ impl Worker {
 
     fn copy(&self, id: &str) {
         let Some(app) = self.app(id) else { return };
-        match self.copy_data(&app) {
+        let result = self.undisturbed(&app.iphone);
+        match result.and_then(|()| self.copy_data(&app)) {
             Ok(text) => self.host.finish(
                 true,
                 format!("The data of {} is saved on this PC: {text}.", app.name),
@@ -910,6 +976,7 @@ impl Worker {
     }
 
     fn put_back(&self, app: &App) -> Result<String> {
+        self.undisturbed(&app.iphone)?;
         self.host.begin("Reading the saved copies".into(), None);
         let mut copies: Vec<(i64, Copy)> = self
             .store
@@ -1023,6 +1090,7 @@ impl Worker {
     }
 
     fn back_to(&self, app: &App) -> Result<Option<App>> {
+        self.undisturbed(&app.iphone)?;
         let ipa = self.store.previous_ipa(&app.key())?;
         if !ipa.is_file() {
             bail!("The previous version is no longer on this PC");
@@ -1119,7 +1187,8 @@ impl Worker {
                 count => format!("{count} crash reports"),
             };
             if of_app.iter().any(|crash| crash.build == app.build) {
-                let title = format!("{name} {} crashed", app.version);
+                let title = self.memory(|memory| memory.title_at(app, &app.version));
+                let title = format!("{title} crashed");
                 self.done(false, format!("{title}. Saved {reports}."));
                 (self.host.publish)(Event::Alert(Alert {
                     title,
@@ -1400,11 +1469,19 @@ fn names(names: &[String]) -> String {
     }
 }
 
-fn ready_alert(name: &str, ipa: &Ipa) -> Alert {
+fn ready_alert(title: &str) -> Alert {
     Alert {
-        title: format!("{name} {} is ready", ipa.version),
+        title: format!("{title} is ready"),
         text: "Back up the app if you need to, then install it on the Files page.".into(),
         button: Some("Open"),
+    }
+}
+
+fn test_alert(apps: &[String], place: &str, soonest: i64, at: i64) -> Alert {
+    Alert {
+        title: format!("{}: {}", names(apps), renew::left_text(soonest, at)),
+        text: format!("{place} is being tested, which holds up renewal. End the test soon."),
+        button: None,
     }
 }
 
@@ -1628,6 +1705,9 @@ mod tests {
         let alert = problem_alert(Trouble::Other, "Apple said no", &apps[..1], "Spare", 0, 0);
         assert_eq!(alert.title, "One: expired");
         assert!(alert.text.contains("Apple said no"));
+        let alert = test_alert(&apps[..1], "Spare", DAY, 0);
+        assert_eq!(alert.title, "One: 1 day left");
+        assert!(alert.text.starts_with("Spare is being tested"));
     }
 
     #[test]
